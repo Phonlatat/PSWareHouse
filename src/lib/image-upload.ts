@@ -58,7 +58,12 @@ export async function uploadPartImage(file: File): Promise<string> {
 
   const blob = await compressImageToBlob(file);
   const supabase = createClient();
-  const filePath = `parts/${Date.now()}-${Math.random().toString(36).slice(2, 8)}.jpg`;
+  const randBytes = new Uint8Array(6);
+  crypto.getRandomValues(randBytes);
+  const randHex = Array.from(randBytes, (b) =>
+    b.toString(16).padStart(2, "0")
+  ).join("");
+  const filePath = `parts/${Date.now()}-${randHex}.jpg`;
 
   const { error: uploadError } = await supabase.storage
     .from("part-images")

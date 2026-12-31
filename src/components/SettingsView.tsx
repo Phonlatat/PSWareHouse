@@ -205,8 +205,10 @@ export function SettingsView({
     : (subTabs[0]?.id ?? "account");
 
   function generateRandomPassword() {
-    // สุ่มตัวเลข 6 หลัก จำง่ายและพิมพ์บนมือถือสะดวกสำหรับช่าง
-    const pin = String(Math.floor(100000 + Math.random() * 900000));
+    // สุ่มตัวเลข 6 หลักแบบปลอดภัย (Crypto RNG) จำง่ายและพิมพ์บนมือถือสะดวกสำหรับช่าง
+    const buf = new Uint32Array(1);
+    window.crypto.getRandomValues(buf);
+    const pin = String(100000 + (buf[0] % 900000));
     setStaffForm((prev) => ({ ...prev, password: pin }));
     setShowStaffPassword(true);
   }

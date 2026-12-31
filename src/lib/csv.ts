@@ -7,7 +7,16 @@ export function downloadCsv(
   rows: Array<Array<string | number | null | undefined>>
 ): void {
   const escapeCell = (val: string | number | null | undefined): string => {
-    const str = val === null || val === undefined ? "" : String(val);
+    if (val === null || val === undefined) return "";
+    let str = String(val);
+    // ป้องกัน CSV Formula Injection เมื่อเปิดใน Excel (ยกเว้นตัวเลขติดลบปกติ)
+    if (
+      typeof val !== "number" &&
+      /^[=+\-@\t\r]/.test(str) &&
+      !/^-?\d+(\.\d+)?$/.test(str.trim())
+    ) {
+      str = `'${str}`;
+    }
     if (/[",\r\n]/.test(str)) {
       return `"${str.replace(/"/g, '""')}"`;
     }

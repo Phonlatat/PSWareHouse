@@ -227,6 +227,9 @@ create index if not exists parts_supplier_id_idx on public.parts (supplier_id);
 create index if not exists parts_active_low_stock_idx
   on public.parts (quantity, min_stock)
   where is_active = true;
+create index if not exists parts_active_updated_at_idx
+  on public.parts (updated_at desc)
+  where is_active = true;
 create index if not exists parts_name_idx on public.parts (name);
 create index if not exists stock_movements_part_id_created_at_idx
   on public.stock_movements (part_id, created_at desc);

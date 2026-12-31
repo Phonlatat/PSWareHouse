@@ -6,6 +6,7 @@ import {
   MIN_PASSWORD_LENGTH,
   resolveLoginIdentifier,
 } from "@/lib/auth-identifier";
+import { checkRateLimit, getClientIp } from "@/lib/rate-limit";
 
 interface RegisterBody {
   full_name?: string;
@@ -16,6 +17,21 @@ interface RegisterBody {
 
 export async function POST(request: NextRequest) {
   try {
+    const ip = getClientIp(request);
+    const limit = checkRateLimit(`register:${ip}`, 5, 15 * 60 * 1000);
+    if (!limit.allowed) {
+      return NextResponse.json(
+        {
+          ok: false,
+          error: "มีการส่งคำขอสมัครสมาชิกถี่เกินไป กรุณารอสักครู่แล้วลองใหม่",
+        },
+        {
+          status: 429,
+          headers: { "Retry-After": String(limit.retryAfterSeconds) },
+        }
+      );
+    }
+
     const { isConfigured } = getSupabaseConfig();
     if (!isConfigured) {
       return NextResponse.json(

@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
+import dynamic from "next/dynamic";
 import {
   Wrench,
   Boxes,
@@ -46,17 +47,66 @@ import {
 import { getStockStatus } from "@/lib/format";
 import { formatLoginIdentifier } from "@/lib/auth-identifier";
 import { InventoryView } from "./InventoryView";
-import { StockCountView } from "./StockCountView";
-import { ReorderView } from "./ReorderView";
-import { HistoryView } from "./HistoryView";
-import { JobOrdersView } from "./JobOrdersView";
-import { VehicleHistoryView } from "./VehicleHistoryView";
-import { ReportsView } from "./ReportsView";
-import { SettingsView } from "./SettingsView";
-import { PartFormModal } from "./PartFormModal";
-import { StockMovementModal } from "./StockMovementModal";
-import { JobOrderModal } from "./JobOrderModal";
-import { JobReceiptModal } from "./JobReceiptModal";
+
+const TabLoadingFallback = () => (
+  <div className="rounded-2xl bg-white p-10 text-center shadow-xs ring-1 ring-slate-200/80 text-sm text-slate-500">
+    กำลังโหลดหน้าจอ...
+  </div>
+);
+
+// แยกโค้ดของแท็บและ Modal ที่ไม่ได้แสดงทันที เพื่อลดขนาด JS ก้อนแรกให้โหลดไวขึ้น
+const StockCountView = dynamic(
+  () => import("./StockCountView").then((m) => m.StockCountView),
+  { loading: TabLoadingFallback }
+);
+const ReorderView = dynamic(
+  () => import("./ReorderView").then((m) => m.ReorderView),
+  { loading: TabLoadingFallback }
+);
+const HistoryView = dynamic(
+  () => import("./HistoryView").then((m) => m.HistoryView),
+  { loading: TabLoadingFallback }
+);
+const JobOrdersView = dynamic(
+  () => import("./JobOrdersView").then((m) => m.JobOrdersView),
+  { loading: TabLoadingFallback }
+);
+const VehicleHistoryView = dynamic(
+  () => import("./VehicleHistoryView").then((m) => m.VehicleHistoryView),
+  { loading: TabLoadingFallback }
+);
+const ReportsView = dynamic(
+  () => import("./ReportsView").then((m) => m.ReportsView),
+  { loading: TabLoadingFallback }
+);
+const SettingsView = dynamic(
+  () => import("./SettingsView").then((m) => m.SettingsView),
+  { loading: TabLoadingFallback }
+);
+const PartFormModal = dynamic(
+  () => import("./PartFormModal").then((m) => m.PartFormModal),
+  { ssr: false }
+);
+const StockMovementModal = dynamic(
+  () => import("./StockMovementModal").then((m) => m.StockMovementModal),
+  { ssr: false }
+);
+const JobOrderModal = dynamic(
+  () => import("./JobOrderModal").then((m) => m.JobOrderModal),
+  { ssr: false }
+);
+const JobReceiptModal = dynamic(
+  () => import("./JobReceiptModal").then((m) => m.JobReceiptModal),
+  { ssr: false }
+);
+
+type RefreshScope =
+  | "catalog"
+  | "parts"
+  | "movements"
+  | "jobs"
+  | "settings"
+  | "staff";
 
 type ActiveTab =
   | "inventory"
@@ -164,171 +214,259 @@ export function AdminDashboard({
     [profile.role, staffUsers]
   );
 
-  const refreshFromSupabase = useCallback(async () => {
-    setRefreshing(true);
-    try {
-      const supabase = createClient();
-      const [catRes, supRes, partRes, movRes, jobRes, settingRes, staffRes] =
-        await Promise.all([
-          supabase
-            .from("categories")
-            .select("id, name, slug, sort_order")
-            .order("sort_order", { ascending: true }),
-          supabase
-            .from("suppliers")
-            .select("id, name, phone, line_id, address, notes, is_active")
-            .eq("is_active", true)
-            .order("name", { ascending: true }),
-          supabase
-            .from("parts")
-            .select("*")
-            .eq("is_active", true)
-            .order("updated_at", { ascending: false }),
-          supabase
-            .from("stock_movements")
+  const refreshFromSupabase = useCallback(
+    async (scopes?: RefreshScope[]) => {
+      setRefreshing(true);
+      try {
+        const supabase = createClient();
+        const wantAll = !scopes || scopes.length === 0;
+        const want = (s: RefreshScope) => wantAll || scopes.includes(s);
+
+        let nextRolePermissions = rolePermissions;
+        let nextPerms = perms;
+
+        if (want("settings")) {
+          const settingRes = await supabase
+            .from("shop_settings")
             .select(
-              "id, part_id, movement_type, quantity_change, quantity_before, quantity_after, unit_cost, reference_no, note, created_by_name, created_at, parts(name, sku, unit)"
+              "shop_name, shop_phone, shop_address, line_enabled, line_target_id, notify_on_low_stock, daily_summary_time, role_permissions"
             )
-            .order("created_at", { ascending: false })
-            .limit(200),
-          supabase
-            .from("job_orders")
-            .select("*, job_order_items(*)")
-            .order("created_at", { ascending: false })
-            .limit(100),
-          supabase.from("shop_settings").select("*").eq("id", 1).maybeSingle(),
-          profile.role === "owner"
-            ? supabase
-                .from("admin_users")
-                .select("user_id, email, full_name, role, is_active, created_at")
-                .order("is_active", { ascending: true })
-                .order("created_at", { ascending: true })
-            : Promise.resolve({ data: null, error: null }),
-        ]);
+            .eq("id", 1)
+            .maybeSingle();
 
-      if (catRes.error) throw catRes.error;
-      if (supRes.error) throw supRes.error;
-      if (partRes.error) throw partRes.error;
-      if (movRes.error) throw movRes.error;
-      if (jobRes.error) throw jobRes.error;
+          if (settingRes.data) {
+            nextRolePermissions = normalizeRolePermissions(
+              settingRes.data.role_permissions
+            );
+            nextPerms = getEffectivePermissions(
+              profile.role,
+              nextRolePermissions
+            );
+            setSettings({
+              shop_name: settingRes.data.shop_name,
+              shop_phone: settingRes.data.shop_phone,
+              shop_address: settingRes.data.shop_address,
+              line_enabled: settingRes.data.line_enabled,
+              line_target_id: settingRes.data.line_target_id,
+              notify_on_low_stock: settingRes.data.notify_on_low_stock,
+              daily_summary_time: settingRes.data.daily_summary_time,
+              role_permissions: nextRolePermissions,
+            });
+          }
+        }
 
-      const nextRolePermissions = normalizeRolePermissions(
-        settingRes.data?.role_permissions ?? settings.role_permissions
-      );
-      const nextPerms = getEffectivePermissions(
-        profile.role,
-        nextRolePermissions
-      );
+        const needSuppliers =
+          nextPerms.view_reorder || nextPerms.manage_settings;
+        const needMovements = nextPerms.view_history || nextPerms.view_reports;
+        const needJobs = nextPerms.view_jobs || nextPerms.view_reports;
 
-      setCategories((catRes.data ?? []) as Category[]);
-      setSuppliers(
-        nextPerms.view_reorder || nextPerms.manage_settings
-          ? ((supRes.data ?? []) as Supplier[])
-          : []
-      );
-      setParts(
-        ((partRes.data ?? []) as Part[]).map((part) => ({
-          ...part,
-          cost_price: nextPerms.view_cost ? Number(part.cost_price) : 0,
-          supplier_id:
-            nextPerms.view_reorder || nextPerms.manage_settings
-              ? part.supplier_id
-              : null,
-        }))
-      );
-      setMovements(
-        nextPerms.view_history || nextPerms.view_reports
-          ? (movRes.data ?? []).map((row) => {
-              const joined = Array.isArray(row.parts)
-                ? row.parts[0]
-                : row.parts;
-              return {
+        const partsSelect = nextPerms.view_cost
+          ? "id, sku, name, brand, vehicle_model, category_id, supplier_id, image_url, unit, quantity, min_stock, cost_price, sell_price, location, notes, is_active, last_counted_at, created_at, updated_at"
+          : "id, sku, name, brand, vehicle_model, category_id, supplier_id, image_url, unit, quantity, min_stock, sell_price, location, notes, is_active, last_counted_at, created_at, updated_at";
+
+        const [catRes, supRes, partRes, movRes, jobRes, staffRes] =
+          await Promise.all([
+            want("catalog")
+              ? supabase
+                  .from("categories")
+                  .select("id, name, slug, sort_order")
+                  .order("sort_order", { ascending: true })
+              : Promise.resolve(null),
+            want("catalog") && needSuppliers
+              ? supabase
+                  .from("suppliers")
+                  .select("id, name, phone, line_id, address, notes, is_active")
+                  .eq("is_active", true)
+                  .order("name", { ascending: true })
+              : Promise.resolve(null),
+            want("parts")
+              ? supabase
+                  .from("parts")
+                  .select(partsSelect)
+                  .eq("is_active", true)
+                  .order("updated_at", { ascending: false })
+              : Promise.resolve(null),
+            want("movements") && needMovements
+              ? supabase
+                  .from("stock_movements")
+                  .select(
+                    nextPerms.view_cost
+                      ? "id, part_id, movement_type, quantity_change, quantity_before, quantity_after, unit_cost, reference_no, note, created_by_name, created_at, parts(name, sku, unit)"
+                      : "id, part_id, movement_type, quantity_change, quantity_before, quantity_after, reference_no, note, created_by_name, created_at, parts(name, sku, unit)"
+                  )
+                  .order("created_at", { ascending: false })
+                  .limit(200)
+              : Promise.resolve(null),
+            want("jobs") && needJobs
+              ? supabase
+                  .from("job_orders")
+                  .select(
+                    "id, job_no, license_plate, vehicle_model, mileage, customer_name, customer_phone, symptom, mechanic_name, labor_cost, discount, status, stock_deducted, notes, created_by_name, created_at, updated_at, job_order_items(id, job_order_id, part_id, part_name, part_sku, part_unit, quantity, unit_cost, unit_price)"
+                  )
+                  .order("created_at", { ascending: false })
+                  .limit(100)
+              : Promise.resolve(null),
+            want("staff") && profile.role === "owner"
+              ? supabase
+                  .from("admin_users")
+                  .select("user_id, email, full_name, role, is_active, created_at")
+                  .order("is_active", { ascending: true })
+                  .order("created_at", { ascending: true })
+              : Promise.resolve(null),
+          ]);
+
+        if (catRes) {
+          if (catRes.error) throw catRes.error;
+          setCategories((catRes.data ?? []) as Category[]);
+        }
+        if (want("catalog")) {
+          if (!needSuppliers) {
+            setSuppliers([]);
+          } else if (supRes) {
+            if (supRes.error) throw supRes.error;
+            setSuppliers((supRes.data ?? []) as Supplier[]);
+          }
+        }
+        if (partRes) {
+          if (partRes.error) throw partRes.error;
+          setParts(
+            (
+              (partRes.data ?? []) as unknown as Array<
+                Omit<Part, "cost_price"> & { cost_price?: number }
+              >
+            ).map((part) => ({
+              ...part,
+              cost_price: nextPerms.view_cost
+                ? Number(part.cost_price ?? 0)
+                : 0,
+              sell_price: Number(part.sell_price),
+              supplier_id: needSuppliers ? part.supplier_id : null,
+            }))
+          );
+        }
+        if (want("movements")) {
+          if (!needMovements) {
+            setMovements([]);
+          } else if (movRes) {
+            if (movRes.error) throw movRes.error;
+            setMovements(
+              (
+                (movRes.data ?? []) as unknown as Array<{
+                  id: number;
+                  part_id: number;
+                  movement_type: MovementType;
+                  quantity_change: number;
+                  quantity_before: number;
+                  quantity_after: number;
+                  unit_cost?: number | null;
+                  reference_no: string;
+                  note: string;
+                  created_by_name: string;
+                  created_at: string;
+                  parts?:
+                    | { name?: string; sku?: string; unit?: string }
+                    | Array<{ name?: string; sku?: string; unit?: string }>
+                    | null;
+                }>
+              ).map((row) => {
+                const joined = Array.isArray(row.parts)
+                  ? row.parts[0]
+                  : row.parts;
+                return {
+                  id: row.id,
+                  part_id: row.part_id,
+                  part_name: joined?.name,
+                  part_sku: joined?.sku,
+                  part_unit: joined?.unit,
+                  movement_type: row.movement_type,
+                  quantity_change: row.quantity_change,
+                  quantity_before: row.quantity_before,
+                  quantity_after: row.quantity_after,
+                  unit_cost: nextPerms.view_cost
+                    ? (row.unit_cost ?? null)
+                    : null,
+                  reference_no: row.reference_no,
+                  note: row.note,
+                  created_by_name: row.created_by_name,
+                  created_at: row.created_at,
+                };
+              })
+            );
+          }
+        }
+        if (want("jobs")) {
+          if (!needJobs) {
+            setJobs([]);
+          } else if (jobRes) {
+            if (jobRes.error) throw jobRes.error;
+            setJobs(
+              (
+                (jobRes.data ?? []) as unknown as Array<{
+                  id: number;
+                  job_no: string;
+                  license_plate: string;
+                  vehicle_model: string;
+                  mileage: number | null;
+                  customer_name: string;
+                  customer_phone: string;
+                  symptom: string;
+                  mechanic_name: string;
+                  labor_cost: number;
+                  discount: number;
+                  status: JobOrder["status"];
+                  stock_deducted: boolean;
+                  notes: string;
+                  created_by_name: string;
+                  created_at: string;
+                  updated_at: string;
+                  job_order_items?: JobOrder["items"];
+                }>
+              ).map((row) => ({
                 id: row.id,
-                part_id: row.part_id,
-                part_name: joined?.name,
-                part_sku: joined?.sku,
-                part_unit: joined?.unit,
-                movement_type: row.movement_type as MovementType,
-                quantity_change: row.quantity_change,
-                quantity_before: row.quantity_before,
-                quantity_after: row.quantity_after,
-                unit_cost: nextPerms.view_cost ? row.unit_cost : null,
-                reference_no: row.reference_no,
-                note: row.note,
+                job_no: row.job_no,
+                license_plate: row.license_plate,
+                vehicle_model: row.vehicle_model,
+                mileage: row.mileage,
+                customer_name: row.customer_name,
+                customer_phone: row.customer_phone,
+                symptom: row.symptom,
+                mechanic_name: row.mechanic_name,
+                labor_cost: Number(row.labor_cost),
+                discount: Number(row.discount),
+                status: row.status,
+                stock_deducted: row.stock_deducted,
+                notes: row.notes,
                 created_by_name: row.created_by_name,
                 created_at: row.created_at,
-              };
-            })
-          : []
-      );
-      setJobs(
-        nextPerms.view_jobs || nextPerms.view_reports
-          ? (jobRes.data ?? []).map((row) => ({
-              id: row.id,
-              job_no: row.job_no,
-              license_plate: row.license_plate,
-              vehicle_model: row.vehicle_model,
-              mileage: row.mileage,
-              customer_name: row.customer_name,
-              customer_phone: row.customer_phone,
-              symptom: row.symptom,
-              mechanic_name: row.mechanic_name,
-              labor_cost: Number(row.labor_cost),
-              discount: Number(row.discount),
-              status: row.status,
-              stock_deducted: row.stock_deducted,
-              notes: row.notes,
-              created_by_name: row.created_by_name,
-              created_at: row.created_at,
-              updated_at: row.updated_at,
-              items: Array.isArray(row.job_order_items)
-                ? row.job_order_items.map(
-                    (item: {
-                      id: number;
-                      job_order_id: number;
-                      part_id: number | null;
-                      part_name: string;
-                      part_sku: string;
-                      part_unit: string;
-                      quantity: number;
-                      unit_cost: number;
-                      unit_price: number;
-                    }) => ({
+                updated_at: row.updated_at,
+                items: Array.isArray(row.job_order_items)
+                  ? row.job_order_items.map((item) => ({
                       ...item,
                       unit_cost: nextPerms.view_cost
                         ? Number(item.unit_cost)
                         : 0,
                       unit_price: Number(item.unit_price),
-                    })
-                  )
-                : [],
-            }))
-          : []
-      );
-      if (settingRes.data) {
-        setSettings({
-          shop_name: settingRes.data.shop_name,
-          shop_phone: settingRes.data.shop_phone,
-          shop_address: settingRes.data.shop_address,
-          line_enabled: settingRes.data.line_enabled,
-          line_target_id: settingRes.data.line_target_id,
-          notify_on_low_stock: settingRes.data.notify_on_low_stock,
-          daily_summary_time: settingRes.data.daily_summary_time,
-          role_permissions: nextRolePermissions,
-        });
+                    }))
+                  : [],
+              }))
+            );
+          }
+        }
+        if (staffRes) {
+          if (staffRes.error) throw staffRes.error;
+          setStaffUsers((staffRes.data ?? []) as StaffUser[]);
+        }
+      } catch (err) {
+        showToast(
+          "error",
+          err instanceof Error ? err.message : "โหลดข้อมูลจาก Supabase ไม่สำเร็จ"
+        );
+      } finally {
+        setRefreshing(false);
       }
-      if (staffRes.data) {
-        setStaffUsers(staffRes.data as StaffUser[]);
-      }
-    } catch (err) {
-      showToast(
-        "error",
-        err instanceof Error ? err.message : "โหลดข้อมูลจาก Supabase ไม่สำเร็จ"
-      );
-    } finally {
-      setRefreshing(false);
-    }
-  }, [profile.role, settings.role_permissions, showToast]);
+    },
+    [perms, profile.role, rolePermissions, showToast]
+  );
 
   // ========== PARTS CRUD ==========
   async function handleSavePart(values: PartFormInput, editingPartId?: number) {
@@ -416,7 +554,11 @@ export function AdminDashboard({
         showToast("success", `เพิ่ม "${values.name}" เข้าคลังแล้ว`);
       }
 
-      await refreshFromSupabase();
+      await refreshFromSupabase(
+        !editingPartId && values.quantity > 0
+          ? ["parts", "movements"]
+          : ["parts"]
+      );
     } finally {
       setSaving(false);
     }
@@ -439,7 +581,7 @@ export function AdminDashboard({
       if (error) throw error;
 
       showToast("success", `ลบ "${part.name}" เรียบร้อยแล้ว`);
-      await refreshFromSupabase();
+      await refreshFromSupabase(["parts"]);
     } catch (err) {
       showToast(
         "error",
@@ -453,19 +595,37 @@ export function AdminDashboard({
   // ========== STOCK MOVEMENTS ==========
   async function handleStockMovements(actions: StockActionInput[]) {
     if (actions.length === 0) return;
+    for (const action of actions) {
+      if (
+        (action.movementType === "in" && !perms.stock_in) ||
+        (action.movementType === "out" && !perms.stock_out) ||
+        (action.movementType === "count_adjust" && !perms.stock_count)
+      ) {
+        showToast("error", "ตำแหน่งของคุณไม่มีสิทธิ์ทำรายการสต๊อกประเภทนี้");
+        return;
+      }
+    }
     setSaving(true);
     try {
       const supabase = createClient();
-      for (const action of actions) {
-        const { error } = await supabase.rpc("record_stock_movement", {
-          p_part_id: action.partId,
-          p_movement_type: action.movementType,
-          p_quantity: action.quantity,
-          p_unit_cost: allowCost ? (action.unitCost ?? null) : null,
-          p_reference_no: action.referenceNo,
-          p_note: action.note,
-        });
-        if (error) throw error;
+      // รันแบบแบ่งชุดละ 5 รายการพร้อมกันเพื่อให้นับสต๊อกจำนวนมากเร็วขึ้น ~4 เท่า
+      const CHUNK_SIZE = 5;
+      for (let i = 0; i < actions.length; i += CHUNK_SIZE) {
+        const chunk = actions.slice(i, i + CHUNK_SIZE);
+        const results = await Promise.all(
+          chunk.map((action) =>
+            supabase.rpc("record_stock_movement", {
+              p_part_id: action.partId,
+              p_movement_type: action.movementType,
+              p_quantity: action.quantity,
+              p_unit_cost: allowCost ? (action.unitCost ?? null) : null,
+              p_reference_no: action.referenceNo,
+              p_note: action.note,
+            })
+          )
+        );
+        const failed = results.find((r) => r.error);
+        if (failed?.error) throw failed.error;
       }
 
       showToast(
@@ -474,7 +634,7 @@ export function AdminDashboard({
           ? "อัปเดตยอดสต๊อกเรียบร้อยแล้ว"
           : `บันทึกยอดนับสต๊อก ${actions.length} รายการเรียบร้อยแล้ว`
       );
-      await refreshFromSupabase();
+      await refreshFromSupabase(["parts", "movements"]);
     } finally {
       setSaving(false);
     }
@@ -485,6 +645,10 @@ export function AdminDashboard({
     input: JobOrderFormInput,
     editingJobId?: number
   ) {
+    if (!perms.manage_jobs) {
+      showToast("error", "ตำแหน่งของคุณไม่มีสิทธิ์สร้างหรือแก้ไขใบงานซ่อม");
+      return;
+    }
     setSaving(true);
     try {
       const supabase = createClient();
@@ -569,13 +733,17 @@ export function AdminDashboard({
         );
       }
 
-      await refreshFromSupabase();
+      await refreshFromSupabase(["jobs"]);
     } finally {
       setSaving(false);
     }
   }
 
   async function handleDeductJobStock(job: JobOrder) {
+    if (!perms.manage_jobs) {
+      showToast("error", "ตำแหน่งของคุณไม่มีสิทธิ์ตัดสต๊อกใบงาน");
+      return;
+    }
     const confirmed = window.confirm(
       `ยืนยันเบิกอะไหล่และตัดสต๊อกอัตโนมัติสำหรับใบงาน ${job.job_no} (ทะเบียน ${job.license_plate}) ใช่หรือไม่?`
     );
@@ -590,7 +758,7 @@ export function AdminDashboard({
       if (error) throw error;
 
       showToast("success", `ตัดสต๊อกใบงาน ${job.job_no} เรียบร้อยแล้ว`);
-      await refreshFromSupabase();
+      await refreshFromSupabase(["parts", "movements", "jobs"]);
     } catch (err) {
       showToast(
         "error",
@@ -602,6 +770,10 @@ export function AdminDashboard({
   }
 
   async function handleMarkJobCompleted(job: JobOrder) {
+    if (!perms.manage_jobs) {
+      showToast("error", "ตำแหน่งของคุณไม่มีสิทธิ์ปิดงานซ่อม");
+      return;
+    }
     setSaving(true);
     try {
       const supabase = createClient();
@@ -611,7 +783,7 @@ export function AdminDashboard({
         .eq("id", job.id);
       if (error) throw error;
       showToast("success", `ปิดงานซ่อม ${job.job_no} เรียบร้อยแล้ว`);
-      await refreshFromSupabase();
+      await refreshFromSupabase(["jobs"]);
     } catch (err) {
       showToast(
         "error",
@@ -624,6 +796,7 @@ export function AdminDashboard({
 
   // ========== CATEGORIES, SUPPLIERS, SETTINGS & USERS ==========
   async function handleAddCategory(name: string) {
+    if (!allowSettings) return;
     setSaving(true);
     try {
       const slug = `cat-${Date.now().toString(36)}`;
@@ -635,13 +808,14 @@ export function AdminDashboard({
       });
       if (error) throw error;
       showToast("success", `เพิ่มหมวดหมู่ "${name}" แล้ว`);
-      await refreshFromSupabase();
+      await refreshFromSupabase(["catalog"]);
     } finally {
       setSaving(false);
     }
   }
 
   async function handleDeleteCategory(cat: Category) {
+    if (!allowSettings) return;
     if (!window.confirm(`ต้องการลบหมวดหมู่ "${cat.name}" หรือไม่?`)) return;
     setSaving(true);
     try {
@@ -652,7 +826,7 @@ export function AdminDashboard({
         .eq("id", cat.id);
       if (error) throw error;
       showToast("success", `ลบหมวดหมู่ "${cat.name}" แล้ว`);
-      await refreshFromSupabase();
+      await refreshFromSupabase(["catalog"]);
     } catch (err) {
       showToast(
         "error",
@@ -664,19 +838,21 @@ export function AdminDashboard({
   }
 
   async function handleAddSupplier(input: Omit<Supplier, "id" | "is_active">) {
+    if (!allowSettings) return;
     setSaving(true);
     try {
       const supabase = createClient();
       const { error } = await supabase.from("suppliers").insert(input);
       if (error) throw error;
       showToast("success", `เพิ่มร้าน "${input.name}" แล้ว`);
-      await refreshFromSupabase();
+      await refreshFromSupabase(["catalog"]);
     } finally {
       setSaving(false);
     }
   }
 
   async function handleDeleteSupplier(sup: Supplier) {
+    if (!allowSettings) return;
     if (!window.confirm(`ต้องการลบร้าน "${sup.name}" หรือไม่?`)) return;
     setSaving(true);
     try {
@@ -687,7 +863,7 @@ export function AdminDashboard({
         .eq("id", sup.id);
       if (error) throw error;
       showToast("success", `ลบร้าน "${sup.name}" แล้ว`);
-      await refreshFromSupabase();
+      await refreshFromSupabase(["catalog"]);
     } catch (err) {
       showToast(
         "error",
@@ -781,7 +957,7 @@ export function AdminDashboard({
         throw new Error(data.error ?? "สร้างบัญชีผู้ใช้งานไม่สำเร็จ");
       }
       showToast("success", data.message ?? "สร้างบัญชีผู้ใช้งานเรียบร้อยแล้ว");
-      await refreshFromSupabase();
+      await refreshFromSupabase(["staff"]);
     } catch (err) {
       showToast(
         "error",
@@ -818,7 +994,7 @@ export function AdminDashboard({
         throw new Error(data.error ?? "อัปเดตสิทธิ์ผู้ใช้งานไม่สำเร็จ");
       }
       showToast("success", data.message ?? "อัปเดตสิทธิ์ผู้ใช้งานเรียบร้อยแล้ว");
-      await refreshFromSupabase();
+      await refreshFromSupabase(["staff"]);
     } catch (err) {
       showToast(
         "error",
@@ -856,7 +1032,7 @@ export function AdminDashboard({
         throw new Error(data.error ?? "ลบบัญชีผู้ใช้งานไม่สำเร็จ");
       }
       showToast("success", data.message ?? "ลบบัญชีผู้ใช้งานเรียบร้อยแล้ว");
-      await refreshFromSupabase();
+      await refreshFromSupabase(["staff"]);
     } catch (err) {
       showToast(
         "error",
@@ -1144,7 +1320,7 @@ export function AdminDashboard({
             <div className="flex items-center gap-2">
               <button
                 type="button"
-                onClick={refreshFromSupabase}
+                onClick={() => void refreshFromSupabase()}
                 disabled={refreshing}
                 title="รีเฟรชข้อมูล"
                 className="inline-flex h-9 w-9 items-center justify-center rounded-xl border border-slate-200 bg-white text-slate-600 hover:bg-slate-50 disabled:opacity-50 cursor-pointer"
@@ -1470,47 +1646,55 @@ export function AdminDashboard({
         </div>
       ) : null}
 
-      {/* Modals */}
-      <PartFormModal
-        open={partModalOpen}
-        editingPart={editingPart}
-        categories={categories}
-        suppliers={suppliers}
-        canViewCost={allowCost}
-        saving={saving}
-        onClose={() => setPartModalOpen(false)}
-        onSubmit={handleSavePart}
-      />
+      {/* Modals (โหลด JS เฉพาะตอนเปิดใช้งานจริง) */}
+      {partModalOpen ? (
+        <PartFormModal
+          open={partModalOpen}
+          editingPart={editingPart}
+          categories={categories}
+          suppliers={suppliers}
+          canViewCost={allowCost}
+          saving={saving}
+          onClose={() => setPartModalOpen(false)}
+          onSubmit={handleSavePart}
+        />
+      ) : null}
 
-      <StockMovementModal
-        open={movementModalOpen}
-        part={movementPart}
-        initialType={movementInitialType}
-        canViewCost={allowCost}
-        canStockIn={perms.stock_in}
-        canStockOut={perms.stock_out}
-        canStockCount={perms.stock_count}
-        saving={saving}
-        onClose={() => setMovementModalOpen(false)}
-        onSubmit={(input) => handleStockMovements([input])}
-      />
+      {movementModalOpen ? (
+        <StockMovementModal
+          open={movementModalOpen}
+          part={movementPart}
+          initialType={movementInitialType}
+          canViewCost={allowCost}
+          canStockIn={perms.stock_in}
+          canStockOut={perms.stock_out}
+          canStockCount={perms.stock_count}
+          saving={saving}
+          onClose={() => setMovementModalOpen(false)}
+          onSubmit={(input) => handleStockMovements([input])}
+        />
+      ) : null}
 
-      <JobOrderModal
-        open={jobModalOpen}
-        editingJob={editingJob}
-        parts={parts}
-        canViewCost={allowCost}
-        canViewProfitRevenue={allowProfitRevenue}
-        saving={saving}
-        onClose={() => setJobModalOpen(false)}
-        onSubmit={handleSaveJob}
-      />
+      {jobModalOpen ? (
+        <JobOrderModal
+          open={jobModalOpen}
+          editingJob={editingJob}
+          parts={parts}
+          canViewCost={allowCost}
+          canViewProfitRevenue={allowProfitRevenue}
+          saving={saving}
+          onClose={() => setJobModalOpen(false)}
+          onSubmit={handleSaveJob}
+        />
+      ) : null}
 
-      <JobReceiptModal
-        job={receiptJob}
-        settings={settings}
-        onClose={() => setReceiptJob(null)}
-      />
+      {receiptJob ? (
+        <JobReceiptModal
+          job={receiptJob}
+          settings={settings}
+          onClose={() => setReceiptJob(null)}
+        />
+      ) : null}
 
       {/* Toast Feedback */}
       {toast ? (
