@@ -30,6 +30,7 @@ import type {
   MovementType,
   Part,
   PartFormInput,
+  RolePermissionsConfig,
   ShopSettings,
   StaffUser,
   StockActionInput,
@@ -38,12 +39,12 @@ import type {
 } from "@/types/inventory";
 import { createClient } from "@/lib/supabase/client";
 import {
-  canDeleteRecords,
-  canManageSettings,
-  canViewCost,
+  getEffectivePermissions,
   getRoleLabel,
+  normalizeRolePermissions,
 } from "@/lib/permissions";
 import { getStockStatus } from "@/lib/format";
+import { formatLoginIdentifier } from "@/lib/auth-identifier";
 import { InventoryView } from "./InventoryView";
 import { StockCountView } from "./StockCountView";
 import { ReorderView } from "./ReorderView";
@@ -76,6 +77,7 @@ interface AdminDashboardProps {
   initialJobs: JobOrder[];
   initialSettings: ShopSettings;
   initialStaffUsers: StaffUser[];
+  isAdminApiConfigured: boolean;
 }
 
 interface ToastState {
@@ -92,14 +94,11 @@ export function AdminDashboard({
   initialJobs,
   initialSettings,
   initialStaffUsers,
+  isAdminApiConfigured,
 }: AdminDashboardProps) {
   const router = useRouter();
   const [activeTab, setActiveTab] = useState<ActiveTab>("inventory");
   const [mobileMoreOpen, setMobileMoreOpen] = useState(false);
-
-  const allowCost = canViewCost(profile.role);
-  const allowDelete = canDeleteRecords(profile.role);
-  const allowSettings = canManageSettings(profile.role);
 
   const [categories, setCategories] = useState<Category[]>(initialCategories);
   const [suppliers, setSuppliers] = useState<Supplier[]>(initialSuppliers);
@@ -108,6 +107,20 @@ export function AdminDashboard({
   const [jobs, setJobs] = useState<JobOrder[]>(initialJobs);
   const [settings, setSettings] = useState<ShopSettings>(initialSettings);
   const [staffUsers, setStaffUsers] = useState<StaffUser[]>(initialStaffUsers);
+
+  const rolePermissions = useMemo(
+    () => normalizeRolePermissions(settings.role_permissions),
+    [settings.role_permissions]
+  );
+  const perms = useMemo(
+    () => getEffectivePermissions(profile.role, rolePermissions),
+    [profile.role, rolePermissions]
+  );
+
+  const allowCost = perms.view_cost;
+  const allowProfitRevenue = perms.view_profit_revenue;
+  const allowDelete = perms.delete_records;
+  const allowSettings = perms.manage_settings;
 
   const [refreshing, setRefreshing] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -141,6 +154,14 @@ export function AdminDashboard({
       parts.filter((p) => getStockStatus(p.quantity, p.min_stock) !== "normal")
         .length,
     [parts]
+  );
+
+  const pendingStaffCount = useMemo(
+    () =>
+      profile.role === "owner"
+        ? staffUsers.filter((u) => !u.is_active).length
+        : 0,
+    [profile.role, staffUsers]
   );
 
   const refreshFromSupabase = useCallback(async () => {
@@ -180,6 +201,7 @@ export function AdminDashboard({
             ? supabase
                 .from("admin_users")
                 .select("user_id, email, full_name, role, is_active, created_at")
+                .order("is_active", { ascending: true })
                 .order("created_at", { ascending: true })
             : Promise.resolve({ data: null, error: null }),
         ]);
@@ -190,51 +212,98 @@ export function AdminDashboard({
       if (movRes.error) throw movRes.error;
       if (jobRes.error) throw jobRes.error;
 
+      const nextRolePermissions = normalizeRolePermissions(
+        settingRes.data?.role_permissions ?? settings.role_permissions
+      );
+      const nextPerms = getEffectivePermissions(
+        profile.role,
+        nextRolePermissions
+      );
+
       setCategories((catRes.data ?? []) as Category[]);
-      setSuppliers((supRes.data ?? []) as Supplier[]);
-      setParts((partRes.data ?? []) as Part[]);
+      setSuppliers(
+        nextPerms.view_reorder || nextPerms.manage_settings
+          ? ((supRes.data ?? []) as Supplier[])
+          : []
+      );
+      setParts(
+        ((partRes.data ?? []) as Part[]).map((part) => ({
+          ...part,
+          cost_price: nextPerms.view_cost ? Number(part.cost_price) : 0,
+          supplier_id:
+            nextPerms.view_reorder || nextPerms.manage_settings
+              ? part.supplier_id
+              : null,
+        }))
+      );
       setMovements(
-        (movRes.data ?? []).map((row) => {
-          const joined = Array.isArray(row.parts) ? row.parts[0] : row.parts;
-          return {
-            id: row.id,
-            part_id: row.part_id,
-            part_name: joined?.name,
-            part_sku: joined?.sku,
-            part_unit: joined?.unit,
-            movement_type: row.movement_type as MovementType,
-            quantity_change: row.quantity_change,
-            quantity_before: row.quantity_before,
-            quantity_after: row.quantity_after,
-            unit_cost: row.unit_cost,
-            reference_no: row.reference_no,
-            note: row.note,
-            created_by_name: row.created_by_name,
-            created_at: row.created_at,
-          };
-        })
+        nextPerms.view_history || nextPerms.view_reports
+          ? (movRes.data ?? []).map((row) => {
+              const joined = Array.isArray(row.parts)
+                ? row.parts[0]
+                : row.parts;
+              return {
+                id: row.id,
+                part_id: row.part_id,
+                part_name: joined?.name,
+                part_sku: joined?.sku,
+                part_unit: joined?.unit,
+                movement_type: row.movement_type as MovementType,
+                quantity_change: row.quantity_change,
+                quantity_before: row.quantity_before,
+                quantity_after: row.quantity_after,
+                unit_cost: nextPerms.view_cost ? row.unit_cost : null,
+                reference_no: row.reference_no,
+                note: row.note,
+                created_by_name: row.created_by_name,
+                created_at: row.created_at,
+              };
+            })
+          : []
       );
       setJobs(
-        (jobRes.data ?? []).map((row) => ({
-          id: row.id,
-          job_no: row.job_no,
-          license_plate: row.license_plate,
-          vehicle_model: row.vehicle_model,
-          mileage: row.mileage,
-          customer_name: row.customer_name,
-          customer_phone: row.customer_phone,
-          symptom: row.symptom,
-          mechanic_name: row.mechanic_name,
-          labor_cost: Number(row.labor_cost),
-          discount: Number(row.discount),
-          status: row.status,
-          stock_deducted: row.stock_deducted,
-          notes: row.notes,
-          created_by_name: row.created_by_name,
-          created_at: row.created_at,
-          updated_at: row.updated_at,
-          items: Array.isArray(row.job_order_items) ? row.job_order_items : [],
-        }))
+        nextPerms.view_jobs || nextPerms.view_reports
+          ? (jobRes.data ?? []).map((row) => ({
+              id: row.id,
+              job_no: row.job_no,
+              license_plate: row.license_plate,
+              vehicle_model: row.vehicle_model,
+              mileage: row.mileage,
+              customer_name: row.customer_name,
+              customer_phone: row.customer_phone,
+              symptom: row.symptom,
+              mechanic_name: row.mechanic_name,
+              labor_cost: Number(row.labor_cost),
+              discount: Number(row.discount),
+              status: row.status,
+              stock_deducted: row.stock_deducted,
+              notes: row.notes,
+              created_by_name: row.created_by_name,
+              created_at: row.created_at,
+              updated_at: row.updated_at,
+              items: Array.isArray(row.job_order_items)
+                ? row.job_order_items.map(
+                    (item: {
+                      id: number;
+                      job_order_id: number;
+                      part_id: number | null;
+                      part_name: string;
+                      part_sku: string;
+                      part_unit: string;
+                      quantity: number;
+                      unit_cost: number;
+                      unit_price: number;
+                    }) => ({
+                      ...item,
+                      unit_cost: nextPerms.view_cost
+                        ? Number(item.unit_cost)
+                        : 0,
+                      unit_price: Number(item.unit_price),
+                    })
+                  )
+                : [],
+            }))
+          : []
       );
       if (settingRes.data) {
         setSettings({
@@ -245,6 +314,7 @@ export function AdminDashboard({
           line_target_id: settingRes.data.line_target_id,
           notify_on_low_stock: settingRes.data.notify_on_low_stock,
           daily_summary_time: settingRes.data.daily_summary_time,
+          role_permissions: nextRolePermissions,
         });
       }
       if (staffRes.data) {
@@ -258,10 +328,14 @@ export function AdminDashboard({
     } finally {
       setRefreshing(false);
     }
-  }, [profile.role, showToast]);
+  }, [profile.role, settings.role_permissions, showToast]);
 
   // ========== PARTS CRUD ==========
   async function handleSavePart(values: PartFormInput, editingPartId?: number) {
+    if (!perms.manage_parts) {
+      showToast("error", "ตำแหน่งของคุณไม่มีสิทธิ์เพิ่มหรือแก้ไขรายการอะไหล่");
+      return;
+    }
     setSaving(true);
     try {
       const supabase = createClient();
@@ -625,16 +699,95 @@ export function AdminDashboard({
   }
 
   async function handleSaveSettings(next: ShopSettings) {
+    if (!allowSettings) {
+      showToast("error", "ตำแหน่งของคุณไม่มีสิทธิ์แก้ไขการตั้งค่าระบบ");
+      return;
+    }
     setSaving(true);
     try {
       const supabase = createClient();
+      const { role_permissions: _omit, ...shopOnly } = next;
+      void _omit;
       const { error } = await supabase.from("shop_settings").upsert({
         id: 1,
-        ...next,
+        ...shopOnly,
       });
       if (error) throw error;
-      setSettings(next);
+      setSettings((prev) => ({
+        ...shopOnly,
+        role_permissions: prev.role_permissions,
+      }));
       showToast("success", "บันทึกข้อมูลร้านและการตั้งค่า LINE แล้ว");
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  async function handleSaveRolePermissions(nextConfig: RolePermissionsConfig) {
+    setSaving(true);
+    try {
+      const res = await fetch("/api/admin/permissions", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ role_permissions: nextConfig }),
+      });
+      const data = (await res.json()) as {
+        ok?: boolean;
+        error?: string;
+        message?: string;
+        role_permissions?: RolePermissionsConfig;
+      };
+      if (!res.ok || !data.ok) {
+        throw new Error(data.error ?? "บันทึกการตั้งค่าสิทธิ์ไม่สำเร็จ");
+      }
+      setSettings((prev) => ({
+        ...prev,
+        role_permissions: data.role_permissions ?? nextConfig,
+      }));
+      showToast(
+        "success",
+        data.message ?? "บันทึกการตั้งค่าสิทธิ์ตามตำแหน่งเรียบร้อยแล้ว"
+      );
+    } catch (err) {
+      showToast(
+        "error",
+        err instanceof Error ? err.message : "บันทึกการตั้งค่าสิทธิ์ไม่สำเร็จ"
+      );
+      throw err;
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  async function handleCreateStaffUser(input: {
+    full_name: string;
+    identifier: string;
+    password: string;
+    role: AdminRole;
+  }) {
+    setSaving(true);
+    try {
+      const res = await fetch("/api/admin/users", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(input),
+      });
+      const data = (await res.json()) as {
+        ok?: boolean;
+        error?: string;
+        message?: string;
+      };
+      if (!res.ok || !data.ok) {
+        throw new Error(data.error ?? "สร้างบัญชีผู้ใช้งานไม่สำเร็จ");
+      }
+      showToast("success", data.message ?? "สร้างบัญชีผู้ใช้งานเรียบร้อยแล้ว");
+      await refreshFromSupabase();
+    } catch (err) {
+      showToast(
+        "error",
+        err instanceof Error ? err.message : "สร้างบัญชีผู้ใช้งานไม่สำเร็จ"
+      );
+      throw err;
     } finally {
       setSaving(false);
     }
@@ -642,22 +795,72 @@ export function AdminDashboard({
 
   async function handleUpdateStaffUser(
     userId: string,
-    patch: { role?: AdminRole; is_active?: boolean }
+    patch: {
+      full_name?: string;
+      role?: AdminRole;
+      is_active?: boolean;
+      new_password?: string;
+    }
   ) {
     setSaving(true);
     try {
-      const supabase = createClient();
-      const { error } = await supabase
-        .from("admin_users")
-        .update(patch)
-        .eq("user_id", userId);
-      if (error) throw error;
-      showToast("success", "อัปเดตสิทธิ์ผู้ใช้งานเรียบร้อยแล้ว");
+      const res = await fetch(`/api/admin/users/${encodeURIComponent(userId)}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(patch),
+      });
+      const data = (await res.json()) as {
+        ok?: boolean;
+        error?: string;
+        message?: string;
+      };
+      if (!res.ok || !data.ok) {
+        throw new Error(data.error ?? "อัปเดตสิทธิ์ผู้ใช้งานไม่สำเร็จ");
+      }
+      showToast("success", data.message ?? "อัปเดตสิทธิ์ผู้ใช้งานเรียบร้อยแล้ว");
       await refreshFromSupabase();
     } catch (err) {
       showToast(
         "error",
         err instanceof Error ? err.message : "อัปเดตสิทธิ์ผู้ใช้งานไม่สำเร็จ"
+      );
+      throw err;
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  async function handleDeleteStaffUser(member: StaffUser) {
+    const displayId = formatLoginIdentifier(member.email) || member.user_id;
+    if (
+      !window.confirm(
+        `ต้องการลบบัญชี "${member.full_name}" (${displayId}) ออกจากระบบถาวรหรือไม่?`
+      )
+    ) {
+      return;
+    }
+    setSaving(true);
+    try {
+      const res = await fetch(
+        `/api/admin/users/${encodeURIComponent(member.user_id)}`,
+        {
+          method: "DELETE",
+        }
+      );
+      const data = (await res.json()) as {
+        ok?: boolean;
+        error?: string;
+        message?: string;
+      };
+      if (!res.ok || !data.ok) {
+        throw new Error(data.error ?? "ลบบัญชีผู้ใช้งานไม่สำเร็จ");
+      }
+      showToast("success", data.message ?? "ลบบัญชีผู้ใช้งานเรียบร้อยแล้ว");
+      await refreshFromSupabase();
+    } catch (err) {
+      showToast(
+        "error",
+        err instanceof Error ? err.message : "ลบบัญชีผู้ใช้งานไม่สำเร็จ"
       );
     } finally {
       setSaving(false);
@@ -671,42 +874,95 @@ export function AdminDashboard({
     router.refresh();
   }
 
-  const inventoryNav = [
-    { id: "inventory" as const, label: "สต๊อกอะไหล่", icon: Boxes },
-    { id: "count" as const, label: "เดินนับสต๊อกด่วน", icon: ClipboardCheck },
-    {
-      id: "reorder" as const,
-      label: "รายการต้องสั่งซื้อ",
-      icon: ShoppingCart,
-      badge: lowStockCount,
-    },
-    { id: "history" as const, label: "ประวัติรับเข้า-เบิกออก", icon: History },
-  ];
+  const inventoryNav = useMemo(
+    () =>
+      [
+        { id: "inventory" as const, label: "สต๊อกอะไหล่", icon: Boxes, allowed: true },
+        {
+          id: "count" as const,
+          label: "เดินนับสต๊อกด่วน",
+          icon: ClipboardCheck,
+          allowed: perms.stock_count,
+        },
+        {
+          id: "reorder" as const,
+          label: "รายการต้องสั่งซื้อ",
+          icon: ShoppingCart,
+          badge: lowStockCount,
+          allowed: perms.view_reorder,
+        },
+        {
+          id: "history" as const,
+          label: "ประวัติรับเข้า-เบิกออก",
+          icon: History,
+          allowed: perms.view_history,
+        },
+      ].filter((item) => item.allowed),
+    [lowStockCount, perms.stock_count, perms.view_history, perms.view_reorder]
+  );
 
-  const garageNav = [
-    {
-      id: "jobs" as const,
-      label: "ใบงานซ่อม / เสนอราคา",
-      icon: FileSpreadsheet,
-    },
-    { id: "vehicles" as const, label: "ประวัติรถลูกค้า", icon: Car },
-    { id: "reports" as const, label: "รายงานประจำเดือน", icon: BarChart3 },
-    {
-      id: "settings" as const,
-      label: allowSettings ? "ตั้งค่าระบบ / ผู้ใช้" : "บัญชี / รหัสผ่าน",
-      icon: Settings,
-    },
-  ];
+  const garageNav = useMemo(
+    () =>
+      [
+        {
+          id: "jobs" as const,
+          label: "ใบงานซ่อม / เสนอราคา",
+          icon: FileSpreadsheet,
+          allowed: perms.view_jobs,
+        },
+        {
+          id: "vehicles" as const,
+          label: "ประวัติรถลูกค้า",
+          icon: Car,
+          allowed: perms.view_jobs,
+        },
+        {
+          id: "reports" as const,
+          label: "รายงานประจำเดือน",
+          icon: BarChart3,
+          allowed: perms.view_reports,
+        },
+        {
+          id: "settings" as const,
+          label:
+            profile.role === "owner" || allowSettings
+              ? "ตั้งค่าระบบ / ผู้ใช้"
+              : "บัญชี / รหัสผ่าน",
+          icon: Settings,
+          badge: pendingStaffCount,
+          allowed: true,
+        },
+      ].filter((item) => item.allowed),
+    [
+      allowSettings,
+      pendingStaffCount,
+      perms.view_jobs,
+      perms.view_reports,
+      profile.role,
+    ]
+  );
+
+  const allowedTabIds = useMemo(
+    () => new Set<ActiveTab>([...inventoryNav, ...garageNav].map((n) => n.id)),
+    [inventoryNav, garageNav]
+  );
+
+  const safeActiveTab: ActiveTab = allowedTabIds.has(activeTab)
+    ? activeTab
+    : "inventory";
 
   const pageTitleMap: Record<ActiveTab, string> = {
-    inventory: "จัดการสต๊อกอะไหล่",
+    inventory: perms.manage_parts ? "จัดการสต๊อกอะไหล่" : "ค้นหาสต๊อกอะไหล่",
     count: "เดินนับสต๊อกด่วน",
     reorder: "รายการอะไหล่ต้องสั่งซื้อ",
     history: "ประวัติรับเข้า-เบิกออก",
     jobs: "ใบงานซ่อม / ใบเสนอราคา",
     vehicles: "ประวัติรถลูกค้าตามทะเบียน",
     reports: "รายงานสรุปประจำเดือน",
-    settings: allowSettings ? "ตั้งค่าระบบและผู้ใช้งาน" : "บัญชีและรหัสผ่าน",
+    settings:
+      profile.role === "owner" || allowSettings
+        ? "ตั้งค่าระบบและผู้ใช้งาน"
+        : "บัญชีและรหัสผ่าน",
   };
 
   return (
@@ -727,30 +983,42 @@ export function AdminDashboard({
           </div>
         </div>
 
-        <div className="px-4 pt-4 pb-2 grid grid-cols-2 gap-2">
-          <button
-            type="button"
-            onClick={() => {
-              setEditingPart(null);
-              setPartModalOpen(true);
-            }}
-            className="flex items-center justify-center gap-1 rounded-xl bg-orange-600 px-2.5 py-2.5 text-xs font-semibold text-white hover:bg-orange-700 cursor-pointer"
+        {perms.manage_parts || perms.manage_jobs ? (
+          <div
+            className={`px-4 pt-4 pb-2 grid gap-2 ${
+              perms.manage_parts && perms.manage_jobs
+                ? "grid-cols-2"
+                : "grid-cols-1"
+            }`}
           >
-            <Plus className="h-3.5 w-3.5" />
-            เพิ่มอะไหล่
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              setEditingJob(null);
-              setJobModalOpen(true);
-            }}
-            className="flex items-center justify-center gap-1 rounded-xl bg-white/10 px-2.5 py-2.5 text-xs font-semibold text-white hover:bg-white/15 cursor-pointer"
-          >
-            <Wrench className="h-3.5 w-3.5 text-orange-400" />
-            เปิดใบงาน
-          </button>
-        </div>
+            {perms.manage_parts ? (
+              <button
+                type="button"
+                onClick={() => {
+                  setEditingPart(null);
+                  setPartModalOpen(true);
+                }}
+                className="flex items-center justify-center gap-1 rounded-xl bg-orange-600 px-2.5 py-2.5 text-xs font-semibold text-white hover:bg-orange-700 cursor-pointer"
+              >
+                <Plus className="h-3.5 w-3.5" />
+                เพิ่มอะไหล่
+              </button>
+            ) : null}
+            {perms.manage_jobs ? (
+              <button
+                type="button"
+                onClick={() => {
+                  setEditingJob(null);
+                  setJobModalOpen(true);
+                }}
+                className="flex items-center justify-center gap-1 rounded-xl bg-white/10 px-2.5 py-2.5 text-xs font-semibold text-white hover:bg-white/15 cursor-pointer"
+              >
+                <Wrench className="h-3.5 w-3.5 text-orange-400" />
+                เปิดใบงาน
+              </button>
+            ) : null}
+          </div>
+        ) : null}
 
         <nav className="flex-1 overflow-y-auto px-3 py-2 space-y-4">
           <div className="space-y-1">
@@ -796,23 +1064,31 @@ export function AdminDashboard({
             {garageNav.map((item) => {
               const Icon = item.icon;
               const isActive = activeTab === item.id;
+              const badge = "badge" in item ? item.badge : 0;
               return (
                 <button
                   key={item.id}
                   type="button"
                   onClick={() => setActiveTab(item.id)}
-                  className={`flex w-full items-center gap-3 rounded-xl px-3.5 py-2.5 text-sm font-medium transition cursor-pointer ${
+                  className={`flex w-full items-center justify-between gap-2 rounded-xl px-3.5 py-2.5 text-sm font-medium transition cursor-pointer ${
                     isActive
                       ? "bg-white/12 text-white"
                       : "text-slate-400 hover:bg-white/5 hover:text-white"
                   }`}
                 >
-                  <Icon
-                    className={`h-4 w-4 shrink-0 ${
-                      isActive ? "text-orange-400" : "text-slate-400"
-                    }`}
-                  />
-                  <span className="truncate">{item.label}</span>
+                  <span className="flex items-center gap-3 truncate">
+                    <Icon
+                      className={`h-4 w-4 shrink-0 ${
+                        isActive ? "text-orange-400" : "text-slate-400"
+                      }`}
+                    />
+                    <span className="truncate">{item.label}</span>
+                  </span>
+                  {badge && badge > 0 ? (
+                    <span className="rounded-full bg-rose-500 px-2 py-0.5 text-[10px] font-bold text-white">
+                      {badge}
+                    </span>
+                  ) : null}
                 </button>
               );
             })}
@@ -860,7 +1136,7 @@ export function AdminDashboard({
                   {profile.role === "staff" ? "ช่าง" : profile.role.toUpperCase()}
                 </p>
                 <h2 className="text-base sm:text-lg font-bold text-slate-900 truncate">
-                  {pageTitleMap[activeTab]}
+                  {pageTitleMap[safeActiveTab]}
                 </h2>
               </div>
             </div>
@@ -891,13 +1167,19 @@ export function AdminDashboard({
         </header>
 
         <main className="flex-1 px-4 py-5 sm:px-6 lg:px-8 pb-24 lg:pb-8 max-w-7xl w-full mx-auto">
-          {activeTab === "inventory" ? (
+          {safeActiveTab === "inventory" ? (
             <InventoryView
               parts={parts}
               categories={categories}
               suppliers={suppliers}
               movements={movements}
               canViewCost={allowCost}
+              canViewProfitRevenue={allowProfitRevenue}
+              canViewHistory={perms.view_history}
+              canStockIn={perms.stock_in}
+              canStockOut={perms.stock_out}
+              canStockCount={perms.stock_count}
+              canManageParts={perms.manage_parts}
               canDelete={allowDelete}
               onAddPart={() => {
                 setEditingPart(null);
@@ -914,19 +1196,20 @@ export function AdminDashboard({
                 setMovementModalOpen(true);
               }}
             />
-          ) : activeTab === "count" ? (
+          ) : safeActiveTab === "count" ? (
             <StockCountView
               parts={parts}
               categories={categories}
               saving={saving}
               onSaveCountBatch={handleStockMovements}
             />
-          ) : activeTab === "reorder" ? (
+          ) : safeActiveTab === "reorder" ? (
             <ReorderView
               parts={parts}
               suppliers={suppliers}
               settings={settings}
               canViewCost={allowCost}
+              canStockIn={perms.stock_in}
               onQuickStockIn={(part) => {
                 setMovementPart(part);
                 setMovementInitialType("in");
@@ -934,12 +1217,14 @@ export function AdminDashboard({
               }}
               onNotifyToast={showToast}
             />
-          ) : activeTab === "history" ? (
+          ) : safeActiveTab === "history" ? (
             <HistoryView movements={movements} />
-          ) : activeTab === "jobs" ? (
+          ) : safeActiveTab === "jobs" ? (
             <JobOrdersView
               jobs={jobs}
               canViewCost={allowCost}
+              canViewProfitRevenue={allowProfitRevenue}
+              canManageJobs={perms.manage_jobs}
               saving={saving}
               onCreateJob={() => {
                 setEditingJob(null);
@@ -953,17 +1238,18 @@ export function AdminDashboard({
               onMarkCompleted={handleMarkJobCompleted}
               onPrintReceipt={(job) => setReceiptJob(job)}
             />
-          ) : activeTab === "vehicles" ? (
+          ) : safeActiveTab === "vehicles" ? (
             <VehicleHistoryView
               jobs={jobs}
               onPrintReceipt={(job) => setReceiptJob(job)}
             />
-          ) : activeTab === "reports" ? (
+          ) : safeActiveTab === "reports" ? (
             <ReportsView
               parts={parts}
               movements={movements}
               jobs={jobs}
               canViewCost={allowCost}
+              canViewProfitRevenue={allowProfitRevenue}
               onNotifyToast={showToast}
             />
           ) : (
@@ -973,14 +1259,19 @@ export function AdminDashboard({
               suppliers={suppliers}
               staffUsers={staffUsers}
               settings={settings}
+              rolePermissions={rolePermissions}
               canManageSettings={allowSettings}
+              isAdminApiConfigured={isAdminApiConfigured}
               saving={saving}
               onAddCategory={handleAddCategory}
               onDeleteCategory={handleDeleteCategory}
               onAddSupplier={handleAddSupplier}
               onDeleteSupplier={handleDeleteSupplier}
               onSaveSettings={handleSaveSettings}
+              onSaveRolePermissions={handleSaveRolePermissions}
+              onCreateStaffUser={handleCreateStaffUser}
               onUpdateStaffUser={handleUpdateStaffUser}
+              onDeleteStaffUser={handleDeleteStaffUser}
               onNotifyToast={showToast}
             />
           )}
@@ -992,60 +1283,112 @@ export function AdminDashboard({
         aria-label="เมนูหลักมือถือ"
         className="lg:hidden fixed bottom-0 inset-x-0 z-30 border-t border-slate-200 bg-white/95 backdrop-blur-md pb-safe"
       >
-        <div className="grid grid-cols-5 items-center px-1 pt-1.5">
-          {[
-            { id: "inventory" as const, label: "สต๊อก", icon: Boxes },
-            { id: "jobs" as const, label: "ใบงาน", icon: FileSpreadsheet },
-            { id: "count" as const, label: "นับยอด", icon: ClipboardCheck },
+        {(() => {
+          const allMobileTabs = [
+            { id: "inventory" as const, label: "สต๊อก", icon: Boxes, allowed: true },
+            {
+              id: "jobs" as const,
+              label: "ใบงาน",
+              icon: FileSpreadsheet,
+              allowed: perms.view_jobs,
+            },
+            {
+              id: "count" as const,
+              label: "นับยอด",
+              icon: ClipboardCheck,
+              allowed: perms.stock_count,
+            },
             {
               id: "reorder" as const,
               label: "สั่งซื้อ",
               icon: ShoppingCart,
               badge: lowStockCount,
+              allowed: perms.view_reorder,
             },
-          ].map((item) => {
-            const Icon = item.icon;
-            const isActive = activeTab === item.id;
-            return (
-              <button
-                key={item.id}
-                type="button"
-                onClick={() => {
-                  setActiveTab(item.id);
-                  setMobileMoreOpen(false);
-                }}
-                className={`relative flex flex-col items-center justify-center gap-0.5 py-1.5 rounded-xl text-[11px] font-semibold transition cursor-pointer ${
-                  isActive ? "text-orange-600" : "text-slate-500"
-                }`}
-              >
-                <Icon className="h-5 w-5" />
-                {item.badge && item.badge > 0 ? (
-                  <span className="absolute top-0.5 right-3 rounded-full bg-rose-600 px-1.5 text-[9px] font-bold text-white">
-                    {item.badge}
-                  </span>
-                ) : null}
-                <span>{item.label}</span>
-              </button>
-            );
-          })}
+            {
+              id: "history" as const,
+              label: "ประวัติ",
+              icon: History,
+              allowed: perms.view_history,
+            },
+            {
+              id: "vehicles" as const,
+              label: "รถลูกค้า",
+              icon: Car,
+              allowed: perms.view_jobs,
+            },
+            {
+              id: "reports" as const,
+              label: "รายงาน",
+              icon: BarChart3,
+              allowed: perms.view_reports,
+            },
+            {
+              id: "settings" as const,
+              label:
+                profile.role === "owner" || allowSettings ? "ตั้งค่า" : "บัญชี",
+              icon: Settings,
+              badge: pendingStaffCount,
+              allowed: true,
+            },
+          ].filter((t) => t.allowed);
 
-          <button
-            type="button"
-            onClick={() => setMobileMoreOpen((prev) => !prev)}
-            className={`flex flex-col items-center justify-center gap-0.5 py-1.5 rounded-xl text-[11px] font-semibold transition cursor-pointer ${
-              mobileMoreOpen ||
-              activeTab === "history" ||
-              activeTab === "vehicles" ||
-              activeTab === "reports" ||
-              activeTab === "settings"
-                ? "text-orange-600"
-                : "text-slate-500"
-            }`}
-          >
-            <MoreHorizontal className="h-5 w-5" />
-            <span>เพิ่มเติม</span>
-          </button>
-        </div>
+          const useMoreMenu = allMobileTabs.length > 5;
+          const primaryTabs = useMoreMenu
+            ? allMobileTabs.slice(0, 4)
+            : allMobileTabs;
+
+          return (
+            <div
+              className="grid items-center px-1 pt-1.5"
+              style={{
+                gridTemplateColumns: `repeat(${primaryTabs.length + (useMoreMenu ? 1 : 0)}, minmax(0, 1fr))`,
+              }}
+            >
+              {primaryTabs.map((item) => {
+                const Icon = item.icon;
+                const isActive = safeActiveTab === item.id;
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    onClick={() => {
+                      setActiveTab(item.id);
+                      setMobileMoreOpen(false);
+                    }}
+                    className={`relative flex flex-col items-center justify-center gap-0.5 py-1.5 rounded-xl text-[11px] font-semibold transition cursor-pointer ${
+                      isActive ? "text-orange-600" : "text-slate-500"
+                    }`}
+                  >
+                    <Icon className="h-5 w-5" />
+                    {item.badge && item.badge > 0 ? (
+                      <span className="absolute top-0.5 right-3 rounded-full bg-rose-600 px-1.5 text-[9px] font-bold text-white">
+                        {item.badge}
+                      </span>
+                    ) : null}
+                    <span>{item.label}</span>
+                  </button>
+                );
+              })}
+
+              {useMoreMenu ? (
+                <button
+                  type="button"
+                  onClick={() => setMobileMoreOpen((prev) => !prev)}
+                  className={`flex flex-col items-center justify-center gap-0.5 py-1.5 rounded-xl text-[11px] font-semibold transition cursor-pointer ${
+                    mobileMoreOpen ||
+                    !primaryTabs.some((t) => t.id === safeActiveTab)
+                      ? "text-orange-600"
+                      : "text-slate-500"
+                  }`}
+                >
+                  <MoreHorizontal className="h-5 w-5" />
+                  <span>เพิ่มเติม</span>
+                </button>
+              ) : null}
+            </div>
+          );
+        })()}
       </nav>
 
       {/* Mobile More Drawer */}
@@ -1072,39 +1415,56 @@ export function AdminDashboard({
             </div>
             <div className="grid grid-cols-2 gap-2.5">
               {[
-                { id: "history" as const, label: "ประวัติสต๊อก", icon: History },
-                { id: "vehicles" as const, label: "ประวัติรถลูกค้า", icon: Car },
+                {
+                  id: "history" as const,
+                  label: "ประวัติสต๊อก",
+                  icon: History,
+                  allowed: perms.view_history,
+                },
+                {
+                  id: "vehicles" as const,
+                  label: "ประวัติรถลูกค้า",
+                  icon: Car,
+                  allowed: perms.view_jobs,
+                },
                 {
                   id: "reports" as const,
                   label: "รายงานประจำเดือน",
                   icon: BarChart3,
+                  allowed: perms.view_reports,
                 },
                 {
                   id: "settings" as const,
-                  label: allowSettings ? "ตั้งค่าระบบ / ผู้ใช้" : "บัญชี / รหัสผ่าน",
+                  label:
+                    profile.role === "owner" || allowSettings
+                      ? "ตั้งค่าระบบ / ผู้ใช้"
+                      : "บัญชี / รหัสผ่าน",
                   icon: Settings,
+                  allowed: true,
                 },
-              ].map((item) => {
-                const Icon = item.icon;
-                return (
-                  <button
-                    key={item.id}
-                    type="button"
-                    onClick={() => {
-                      setActiveTab(item.id);
-                      setMobileMoreOpen(false);
-                    }}
-                    className={`flex items-center gap-2.5 rounded-2xl border p-3.5 text-left text-xs font-semibold cursor-pointer ${
-                      activeTab === item.id
-                        ? "border-orange-500 bg-orange-50 text-orange-700"
-                        : "border-slate-200 bg-slate-50 text-slate-800"
-                    }`}
-                  >
-                    <Icon className="h-4 w-4 shrink-0" />
-                    <span>{item.label}</span>
-                  </button>
-                );
-              })}
+              ]
+                .filter((item) => item.allowed)
+                .map((item) => {
+                  const Icon = item.icon;
+                  return (
+                    <button
+                      key={item.id}
+                      type="button"
+                      onClick={() => {
+                        setActiveTab(item.id);
+                        setMobileMoreOpen(false);
+                      }}
+                      className={`flex items-center gap-2.5 rounded-2xl border p-3.5 text-left text-xs font-semibold cursor-pointer ${
+                        safeActiveTab === item.id
+                          ? "border-orange-500 bg-orange-50 text-orange-700"
+                          : "border-slate-200 bg-slate-50 text-slate-800"
+                      }`}
+                    >
+                      <Icon className="h-4 w-4 shrink-0" />
+                      <span>{item.label}</span>
+                    </button>
+                  );
+                })}
             </div>
           </div>
         </div>
@@ -1127,6 +1487,9 @@ export function AdminDashboard({
         part={movementPart}
         initialType={movementInitialType}
         canViewCost={allowCost}
+        canStockIn={perms.stock_in}
+        canStockOut={perms.stock_out}
+        canStockCount={perms.stock_count}
         saving={saving}
         onClose={() => setMovementModalOpen(false)}
         onSubmit={(input) => handleStockMovements([input])}
@@ -1137,6 +1500,7 @@ export function AdminDashboard({
         editingJob={editingJob}
         parts={parts}
         canViewCost={allowCost}
+        canViewProfitRevenue={allowProfitRevenue}
         saving={saving}
         onClose={() => setJobModalOpen(false)}
         onSubmit={handleSaveJob}

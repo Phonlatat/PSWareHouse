@@ -1,6 +1,7 @@
 "use client";
 
-import { X, Printer, Wrench } from "lucide-react";
+import { useEffect, useState } from "react";
+import { X, Printer, Wrench, Copy, Check } from "lucide-react";
 import type { JobOrder, ShopSettings } from "@/types/inventory";
 import {
   formatCurrency,
@@ -19,6 +20,18 @@ export function JobReceiptModal({
   settings,
   onClose,
 }: JobReceiptModalProps) {
+  const [copied, setCopied] = useState(false);
+
+  useEffect(() => {
+    if (!job) return;
+    setCopied(false);
+    function onKeyDown(e: KeyboardEvent) {
+      if (e.key === "Escape") onClose();
+    }
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [job, onClose]);
+
   if (!job) return null;
 
   const isQuote = job.status === "quote";
@@ -31,26 +44,79 @@ export function JobReceiptModal({
     partsTotal + Number(job.labor_cost) - Number(job.discount)
   );
 
+  async function handleCopySummary() {
+    if (!job) return;
+    const lines: string[] = [
+      `${settings.shop_name || "อู่ ป.เซอร์วิส"} — ${isQuote ? "ใบเสนอราคา" : "สรุปค่าบริการซ่อม"}`,
+      `เลขที่: ${job.job_no}`,
+      `ทะเบียนรถ: ${job.license_plate}${job.vehicle_model ? ` (${job.vehicle_model})` : ""}`,
+      ...(job.mileage ? [`เลขไมล์: ${formatNumber(job.mileage)} กม.`] : []),
+      ...(job.symptom ? [`อาการ/งานซ่อม: ${job.symptom}`] : []),
+      "",
+      "รายการ:",
+      ...job.items.map(
+        (item, idx) =>
+          `${idx + 1}. ${item.part_name} × ${formatNumber(item.quantity)} ${item.part_unit} = ${formatCurrency(item.quantity * Number(item.unit_price))}`
+      ),
+      ...(Number(job.labor_cost) > 0
+        ? [`• ค่าแรงช่าง: ${formatCurrency(Number(job.labor_cost))}`]
+        : []),
+      ...(Number(job.discount) > 0
+        ? [`• ส่วนลด: -${formatCurrency(Number(job.discount))}`]
+        : []),
+      `รวมยอดสุทธิ: ${formatCurrency(grandTotal)}`,
+      ...(settings.shop_phone ? [`ติดต่ออู่: ${settings.shop_phone}`] : []),
+    ];
+    try {
+      await navigator.clipboard.writeText(lines.join("\n"));
+      setCopied(true);
+      window.setTimeout(() => setCopied(false), 2500);
+    } catch {
+      // clipboard unavailable
+    }
+  }
+
   return (
     <div
+      onClick={onClose}
       className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 backdrop-blur-xs p-3 sm:p-4"
       role="dialog"
       aria-modal="true"
     >
-      <div className="w-full max-w-2xl max-h-[92vh] flex flex-col rounded-3xl bg-white shadow-2xl overflow-hidden">
+      <div
+        onClick={(e) => e.stopPropagation()}
+        className="w-full max-w-2xl max-h-[92vh] flex flex-col rounded-3xl bg-white shadow-2xl overflow-hidden"
+      >
         {/* Action Bar (hidden when printing) */}
-        <div className="no-print flex items-center justify-between border-b border-slate-200 px-5 py-3.5 bg-slate-50">
+        <div className="no-print flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 px-5 py-3.5 bg-slate-50">
           <h3 className="text-sm font-bold text-slate-900">
             {isQuote ? "ใบเสนอราคา (Quotation)" : "ใบแจ้งค่าบริการ / ใบเสร็จรับเงิน"}
           </h3>
           <div className="flex items-center gap-2">
             <button
               type="button"
+              onClick={() => void handleCopySummary()}
+              className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 px-3 py-2 text-xs font-semibold text-white hover:bg-emerald-700 cursor-pointer"
+            >
+              {copied ? (
+                <>
+                  <Check className="h-4 w-4" />
+                  คัดลอกแล้ว
+                </>
+              ) : (
+                <>
+                  <Copy className="h-4 w-4" />
+                  คัดลอกส่ง LINE
+                </>
+              )}
+            </button>
+            <button
+              type="button"
               onClick={() => window.print()}
               className="inline-flex items-center gap-1.5 rounded-xl bg-slate-900 px-3.5 py-2 text-xs font-semibold text-white hover:bg-slate-800 cursor-pointer"
             >
               <Printer className="h-4 w-4" />
-              พิมพ์ / บันทึก PDF
+              พิมพ์ / PDF
             </button>
             <button
               type="button"

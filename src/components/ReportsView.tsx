@@ -24,6 +24,7 @@ interface ReportsViewProps {
   movements: StockMovement[];
   jobs: JobOrder[];
   canViewCost: boolean;
+  canViewProfitRevenue: boolean;
   onNotifyToast: (type: "success" | "error", message: string) => void;
 }
 
@@ -43,6 +44,7 @@ export function ReportsView({
   movements,
   jobs,
   canViewCost,
+  canViewProfitRevenue,
   onNotifyToast,
 }: ReportsViewProps) {
   const [selectedMonth, setSelectedMonth] = useState(getCurrentMonthKey);
@@ -299,12 +301,14 @@ export function ReportsView({
         <div className="rounded-2xl bg-white p-4 shadow-xs ring-1 ring-slate-200/80">
           <div className="flex items-center justify-between">
             <span className="text-xs font-medium text-slate-500">
-              รายได้ใบงานเดือนนี้
+              {canViewProfitRevenue ? "รายได้ใบงานเดือนนี้" : "ใบงานซ่อมเดือนนี้"}
             </span>
             <Wallet className="h-4 w-4 text-orange-600" />
           </div>
           <p className="mt-2 text-xl sm:text-2xl font-bold text-slate-900 truncate">
-            {formatCurrency(reportData.monthJobRevenue)}
+            {canViewProfitRevenue
+              ? formatCurrency(reportData.monthJobRevenue)
+              : `${reportData.monthJobsCount} คัน`}
           </p>
           <p className="mt-0.5 text-xs text-slate-500">
             จากใบงานซ่อม {reportData.monthJobsCount} คัน
@@ -314,17 +318,19 @@ export function ReportsView({
         <div className="rounded-2xl bg-white p-4 shadow-xs ring-1 ring-slate-200/80">
           <div className="flex items-center justify-between">
             <span className="text-xs font-medium text-slate-500">
-              {canViewCost ? "กำไรขั้นต้นเดือนนี้" : "อะไหล่ค้างชั้น > 30 วัน"}
+              {canViewCost && canViewProfitRevenue
+                ? "กำไรขั้นต้นเดือนนี้"
+                : "อะไหล่ค้างชั้น > 30 วัน"}
             </span>
             <TrendingUp className="h-4 w-4 text-emerald-600" />
           </div>
           <p className="mt-2 text-xl sm:text-2xl font-bold text-emerald-700 truncate">
-            {canViewCost
+            {canViewCost && canViewProfitRevenue
               ? formatCurrency(reportData.monthJobProfit)
               : `${reportData.deadStock.length} รายการ`}
           </p>
           <p className="mt-0.5 text-xs text-slate-500">
-            {canViewCost
+            {canViewCost && canViewProfitRevenue
               ? "ยอดรวมหักต้นทุนอะไหล่แล้ว"
               : "ควรตรวจสอบเพื่อลดการสั่งซ้ำ"}
           </p>

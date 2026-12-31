@@ -67,6 +67,38 @@ create trigger admin_users_protect_self
   for each row
   execute function public.protect_owner_self_lockout();
 
+-- บันทึกผู้ใช้ที่สมัครสมาชิกใหม่เข้าตาราง admin_users อัตโนมัติ (สถานะรออนุมัติ is_active = false)
+create or replace function public.handle_new_auth_user()
+returns trigger
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_email text;
+  v_name text;
+begin
+  v_email := coalesce(new.email, '');
+  v_name := coalesce(
+    nullif(trim(new.raw_user_meta_data ->> 'full_name'), ''),
+    nullif(split_part(v_email, '@', 1), ''),
+    'พนักงานใหม่'
+  );
+
+  insert into public.admin_users (user_id, email, full_name, role, is_active)
+  values (new.id, v_email, v_name, 'staff', false)
+  on conflict (user_id) do nothing;
+
+  return new;
+end;
+$$;
+
+drop trigger if exists on_auth_user_created on auth.users;
+create trigger on_auth_user_created
+  after insert on auth.users
+  for each row
+  execute function public.handle_new_auth_user();
+
 -- 2. ตารางหมวดหมู่อะไหล่ (Categories)
 create table if not exists public.categories (
   id bigint generated always as identity primary key,
@@ -180,8 +212,12 @@ create table if not exists public.shop_settings (
   line_target_id text not null default '',
   notify_on_low_stock boolean not null default true,
   daily_summary_time text not null default '18:00',
+  role_permissions jsonb not null default '{}'::jsonb,
   updated_at timestamptz not null default now()
 );
+
+alter table public.shop_settings
+  add column if not exists role_permissions jsonb not null default '{}'::jsonb;
 
 -- ============================================================================
 -- Indexes สำหรับเพิ่มความเร็วการค้นหาและ JOIN
@@ -236,6 +272,35 @@ create trigger shop_settings_set_updated_at
   before update on public.shop_settings
   for each row
   execute function public.set_updated_at();
+
+-- ป้องกันไม่ให้สิทธิ์อื่นนอกจาก owner แก้ไข role_permissions แม้จะมีสิทธิ์แก้ shop_settings
+create or replace function public.protect_shop_settings_permissions()
+returns trigger
+language plpgsql
+set search_path = ''
+as $$
+declare
+  v_uid uuid;
+begin
+  v_uid := (select auth.uid());
+  if v_uid is null then
+    return new;
+  end if;
+
+  if new.role_permissions is distinct from old.role_permissions
+     and not (select private.is_owner()) then
+    raise exception 'เฉพาะเจ้าของอู่ (owner) เท่านั้นที่แก้ไขการตั้งค่าสิทธิ์ตามตำแหน่งได้';
+  end if;
+
+  return new;
+end;
+$$;
+
+drop trigger if exists shop_settings_protect_permissions on public.shop_settings;
+create trigger shop_settings_protect_permissions
+  before update on public.shop_settings
+  for each row
+  execute function public.protect_shop_settings_permissions();
 
 -- สร้างเลขที่ใบงานอัตโนมัติไม่ซ้ำกันแม้มีผู้ใช้เปิดพร้อมกันหลายคน
 create or replace function public.assign_job_no()

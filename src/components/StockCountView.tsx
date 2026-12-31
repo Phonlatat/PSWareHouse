@@ -10,6 +10,7 @@ import {
   RotateCcw,
   MapPin,
   Save,
+  ArrowUpDown,
 } from "lucide-react";
 import type { Category, Part, StockActionInput } from "@/types/inventory";
 import { formatNumber, formatThaiDateTime } from "@/lib/format";
@@ -29,6 +30,7 @@ export function StockCountView({
 }: StockCountViewProps) {
   const [search, setSearch] = useState("");
   const [categoryFilter, setCategoryFilter] = useState("all");
+  const [sortByLocation, setSortByLocation] = useState(true);
   const [countDrafts, setCountDrafts] = useState<Record<number, number>>({});
   const [referenceNo, setReferenceNo] = useState(() => {
     const today = new Date();
@@ -41,7 +43,7 @@ export function StockCountView({
 
   const filteredParts = useMemo(() => {
     const q = search.trim().toLowerCase();
-    return parts.filter((part) => {
+    const list = parts.filter((part) => {
       if (
         categoryFilter !== "all" &&
         String(part.category_id ?? "") !== categoryFilter
@@ -55,7 +57,14 @@ export function StockCountView({
         part.location.toLowerCase().includes(q)
       );
     });
-  }, [parts, search, categoryFilter]);
+    if (!sortByLocation) return list;
+    return [...list].sort((a, b) => {
+      const locA = (a.location || "zzz").toLowerCase();
+      const locB = (b.location || "zzz").toLowerCase();
+      if (locA !== locB) return locA.localeCompare(locB, "th");
+      return a.name.localeCompare(b.name, "th");
+    });
+  }, [parts, search, categoryFilter, sortByLocation]);
 
   const partById = useMemo(() => {
     const map = new Map<number, Part>();
@@ -228,6 +237,18 @@ export function StockCountView({
             </option>
           ))}
         </select>
+        <button
+          type="button"
+          onClick={() => setSortByLocation((prev) => !prev)}
+          className={`inline-flex shrink-0 items-center justify-center gap-1.5 rounded-xl border px-3.5 py-2.5 text-xs sm:text-sm font-semibold transition cursor-pointer ${
+            sortByLocation
+              ? "border-orange-300 bg-orange-50 text-orange-700"
+              : "border-slate-300 bg-white text-slate-700 hover:bg-slate-50"
+          }`}
+        >
+          <ArrowUpDown className="h-4 w-4" />
+          {sortByLocation ? "เรียงตามชั้นวาง" : "เรียงตามล่าสุด"}
+        </button>
       </section>
 
       {/* Summary Strip when counting */}
@@ -382,6 +403,42 @@ export function StockCountView({
           );
         })}
       </div>
+
+      {/* Sticky Bottom Save Bar */}
+      {draftEntries.length > 0 ? (
+        <div className="sticky bottom-20 lg:bottom-4 z-20 rounded-2xl bg-slate-900/95 backdrop-blur-md px-4 py-3 text-white shadow-xl ring-1 ring-white/15 flex flex-wrap items-center justify-between gap-2">
+          <div className="text-xs sm:text-sm">
+            นับแล้ว <strong>{draftEntries.length}</strong> รายการ
+            {diffCount > 0 ? (
+              <span className="text-orange-300">
+                {" "}
+                (ต่างจากระบบ {diffCount} รายการ)
+              </span>
+            ) : (
+              <span className="text-emerald-300"> (ตรงยอดทั้งหมด)</span>
+            )}
+          </div>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setCountDrafts({})}
+              disabled={saving}
+              className="rounded-xl bg-white/10 px-3 py-2 text-xs font-semibold text-white hover:bg-white/20 cursor-pointer"
+            >
+              ล้าง
+            </button>
+            <button
+              type="button"
+              onClick={handleSaveAll}
+              disabled={saving}
+              className="inline-flex items-center gap-1.5 rounded-xl bg-orange-500 px-4 py-2 text-xs sm:text-sm font-semibold text-white hover:bg-orange-600 disabled:opacity-50 cursor-pointer"
+            >
+              <Save className="h-4 w-4" />
+              {saving ? "กำลังบันทึก..." : `บันทึกทั้งหมด (${draftEntries.length})`}
+            </button>
+          </div>
+        </div>
+      ) : null}
     </div>
   );
 }

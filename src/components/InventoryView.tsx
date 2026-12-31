@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import {
   Search,
   Package,
@@ -16,6 +16,8 @@ import {
   Filter,
   Store,
   Image as ImageIcon,
+  X,
+  RotateCcw,
 } from "lucide-react";
 import type {
   Category,
@@ -38,6 +40,12 @@ interface InventoryViewProps {
   suppliers: Supplier[];
   movements: StockMovement[];
   canViewCost: boolean;
+  canViewProfitRevenue: boolean;
+  canViewHistory: boolean;
+  canStockIn: boolean;
+  canStockOut: boolean;
+  canStockCount: boolean;
+  canManageParts: boolean;
   canDelete: boolean;
   onAddPart: () => void;
   onEditPart: (part: Part) => void;
@@ -53,15 +61,38 @@ export function InventoryView({
   suppliers,
   movements,
   canViewCost,
+  canViewProfitRevenue,
+  canViewHistory,
+  canStockIn,
+  canStockOut,
+  canStockCount,
+  canManageParts,
   canDelete,
   onAddPart,
   onEditPart,
   onDeletePart,
   onStockAction,
 }: InventoryViewProps) {
+  const hasAnyRowAction =
+    canStockIn || canStockOut || canStockCount || canManageParts || canDelete;
   const [search, setSearch] = useState("");
   const [categoryFilter, setCategoryFilter] = useState<string>("all");
   const [statusFilter, setStatusFilter] = useState<StatusFilter>("all");
+  const [previewPart, setPreviewPart] = useState<Part | null>(null);
+
+  const hasActiveFilters =
+    search.trim().length > 0 ||
+    categoryFilter !== "all" ||
+    statusFilter !== "all";
+
+  useEffect(() => {
+    if (!previewPart) return;
+    function onKeyDown(e: KeyboardEvent) {
+      if (e.key === "Escape") setPreviewPart(null);
+    }
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [previewPart]);
 
   const categoryMap = useMemo(() => {
     const map = new Map<number, string>();
@@ -191,44 +222,84 @@ export function InventoryView({
           </p>
         </button>
 
-        <div className="rounded-2xl bg-white p-4 shadow-xs ring-1 ring-slate-200/80">
-          <div className="flex items-center justify-between">
-            <span className="text-xs font-medium text-slate-500">
-              {canViewCost ? "มูลค่าสต๊อก (ทุน)" : "มูลค่าหน้าร้านรวม"}
-            </span>
-            <div className="flex h-8 w-8 items-center justify-center rounded-xl bg-orange-100 text-orange-700">
-              <Wallet className="h-4 w-4" />
+        {canViewCost || canViewProfitRevenue ? (
+          <div className="rounded-2xl bg-white p-4 shadow-xs ring-1 ring-slate-200/80">
+            <div className="flex items-center justify-between">
+              <span className="text-xs font-medium text-slate-500">
+                {canViewCost ? "มูลค่าสต๊อก (ทุน)" : "มูลค่าหน้าร้านรวม"}
+              </span>
+              <div className="flex h-8 w-8 items-center justify-center rounded-xl bg-orange-100 text-orange-700">
+                <Wallet className="h-4 w-4" />
+              </div>
             </div>
+            <p className="mt-2 text-xl sm:text-2xl font-bold text-slate-900 truncate">
+              {formatCurrency(
+                canViewCost ? metrics.totalCostValue : metrics.totalSellValue
+              )}
+            </p>
+            <p className="mt-0.5 text-xs text-slate-500">
+              {canViewCost
+                ? "คำนวณจากราคาทุนปัจจุบัน"
+                : "คำนวณจากราคาขายหน้าร้าน"}
+            </p>
           </div>
-          <p className="mt-2 text-xl sm:text-2xl font-bold text-slate-900 truncate">
-            {formatCurrency(
-              canViewCost ? metrics.totalCostValue : metrics.totalSellValue
-            )}
-          </p>
-          <p className="mt-0.5 text-xs text-slate-500">
-            {canViewCost
-              ? "คำนวณจากราคาทุนปัจจุบัน"
-              : "สิทธิ์ช่าง (ซ่อนราคาทุน)"}
-          </p>
-        </div>
+        ) : (
+          <div className="rounded-2xl bg-white p-4 shadow-xs ring-1 ring-slate-200/80">
+            <div className="flex items-center justify-between">
+              <span className="text-xs font-medium text-slate-500">
+                สต๊อกปกติพร้อมใช้
+              </span>
+              <div className="flex h-8 w-8 items-center justify-center rounded-xl bg-emerald-100 text-emerald-700">
+                <Package className="h-4 w-4" />
+              </div>
+            </div>
+            <p className="mt-2 text-2xl font-bold text-emerald-700">
+              {formatNumber(metrics.totalSkus - metrics.attentionCount)}{" "}
+              <span className="text-xs font-normal text-slate-500">รายการ</span>
+            </p>
+            <p className="mt-0.5 text-xs text-slate-500">
+              มีของพร้อมหยิบบนชั้นวาง
+            </p>
+          </div>
+        )}
 
-        <div className="rounded-2xl bg-white p-4 shadow-xs ring-1 ring-slate-200/80">
-          <div className="flex items-center justify-between">
-            <span className="text-xs font-medium text-slate-500">
-              ความเคลื่อนไหววันนี้
-            </span>
-            <div className="flex h-8 w-8 items-center justify-center rounded-xl bg-emerald-100 text-emerald-700">
-              <Activity className="h-4 w-4" />
+        {canViewHistory ? (
+          <div className="rounded-2xl bg-white p-4 shadow-xs ring-1 ring-slate-200/80">
+            <div className="flex items-center justify-between">
+              <span className="text-xs font-medium text-slate-500">
+                ความเคลื่อนไหววันนี้
+              </span>
+              <div className="flex h-8 w-8 items-center justify-center rounded-xl bg-emerald-100 text-emerald-700">
+                <Activity className="h-4 w-4" />
+              </div>
             </div>
+            <p className="mt-2 text-2xl font-bold text-slate-900">
+              {formatNumber(metrics.todayIn + metrics.todayOut)}{" "}
+              <span className="text-xs font-normal text-slate-500">ครั้ง</span>
+            </p>
+            <p className="mt-0.5 text-xs text-slate-500">
+              รับเข้า {metrics.todayIn} • เบิกออก {metrics.todayOut}
+            </p>
           </div>
-          <p className="mt-2 text-2xl font-bold text-slate-900">
-            {formatNumber(metrics.todayIn + metrics.todayOut)}{" "}
-            <span className="text-xs font-normal text-slate-500">ครั้ง</span>
-          </p>
-          <p className="mt-0.5 text-xs text-slate-500">
-            รับเข้า {metrics.todayIn} • เบิกออก {metrics.todayOut}
-          </p>
-        </div>
+        ) : (
+          <div className="rounded-2xl bg-white p-4 shadow-xs ring-1 ring-slate-200/80">
+            <div className="flex items-center justify-between">
+              <span className="text-xs font-medium text-slate-500">
+                หมวดหมู่อะไหล่
+              </span>
+              <div className="flex h-8 w-8 items-center justify-center rounded-xl bg-slate-100 text-slate-700">
+                <MapPin className="h-4 w-4" />
+              </div>
+            </div>
+            <p className="mt-2 text-2xl font-bold text-slate-900">
+              {formatNumber(categories.length)}{" "}
+              <span className="text-xs font-normal text-slate-500">หมวด</span>
+            </p>
+            <p className="mt-0.5 text-xs text-slate-500">
+              ค้นหาตำแหน่งชั้นวางได้ทันที
+            </p>
+          </div>
+        )}
       </section>
 
       {/* Search & Filters */}
@@ -263,15 +334,17 @@ export function InventoryView({
               </select>
             </div>
 
-            <button
-              type="button"
-              onClick={onAddPart}
-              className="inline-flex shrink-0 items-center justify-center gap-1.5 rounded-xl bg-orange-600 px-4 py-2.5 text-sm font-semibold text-white shadow-xs hover:bg-orange-700 active:scale-[0.98] transition cursor-pointer"
-            >
-              <Plus className="h-4 w-4" />
-              <span className="hidden sm:inline">เพิ่มอะไหล่ใหม่</span>
-              <span className="sm:hidden">เพิ่มของ</span>
-            </button>
+            {canManageParts ? (
+              <button
+                type="button"
+                onClick={onAddPart}
+                className="inline-flex shrink-0 items-center justify-center gap-1.5 rounded-xl bg-orange-600 px-4 py-2.5 text-sm font-semibold text-white shadow-xs hover:bg-orange-700 active:scale-[0.98] transition cursor-pointer"
+              >
+                <Plus className="h-4 w-4" />
+                <span className="hidden sm:inline">เพิ่มอะไหล่ใหม่</span>
+                <span className="sm:hidden">เพิ่มของ</span>
+              </button>
+            ) : null}
           </div>
         </div>
 
@@ -304,6 +377,20 @@ export function InventoryView({
               {pill.label}
             </button>
           ))}
+          {hasActiveFilters ? (
+            <button
+              type="button"
+              onClick={() => {
+                setSearch("");
+                setCategoryFilter("all");
+                setStatusFilter("all");
+              }}
+              className="inline-flex items-center gap-1 rounded-full bg-rose-50 px-3 py-1 text-xs font-semibold text-rose-700 hover:bg-rose-100 cursor-pointer"
+            >
+              <RotateCcw className="h-3 w-3" />
+              ล้างตัวกรอง
+            </button>
+          ) : null}
         </div>
       </section>
 
@@ -314,16 +401,20 @@ export function InventoryView({
             ไม่พบรายการอะไหล่ที่ตรงกับเงื่อนไข
           </p>
           <p className="mt-1 text-xs text-slate-500">
-            ลองเปลี่ยนคำค้นหา หรือกดปุ่มเพิ่มอะไหล่ใหม่เข้าคลัง
+            {canManageParts
+              ? "ลองเปลี่ยนคำค้นหา หรือกดปุ่มเพิ่มอะไหล่ใหม่เข้าคลัง"
+              : "ลองเปลี่ยนคำค้นหาหรือตัวกรองหมวดหมู่"}
           </p>
-          <button
-            type="button"
-            onClick={onAddPart}
-            className="mt-4 inline-flex items-center gap-1.5 rounded-xl bg-orange-600 px-4 py-2 text-sm font-semibold text-white hover:bg-orange-700 cursor-pointer"
-          >
-            <Plus className="h-4 w-4" />
-            เพิ่มอะไหล่ใหม่
-          </button>
+          {canManageParts ? (
+            <button
+              type="button"
+              onClick={onAddPart}
+              className="mt-4 inline-flex items-center gap-1.5 rounded-xl bg-orange-600 px-4 py-2 text-sm font-semibold text-white hover:bg-orange-700 cursor-pointer"
+            >
+              <Plus className="h-4 w-4" />
+              เพิ่มอะไหล่ใหม่
+            </button>
+          ) : null}
         </div>
       ) : (
         <>
@@ -340,7 +431,11 @@ export function InventoryView({
                       {canViewCost ? "ราคาขาย / ทุน" : "ราคาหน้าร้าน"}
                     </th>
                     <th className="px-3 py-3.5">นับล่าสุด</th>
-                    <th className="py-3.5 pl-3 pr-5 text-right">จัดการสต๊อก</th>
+                    {hasAnyRowAction ? (
+                      <th className="py-3.5 pl-3 pr-5 text-right">
+                        จัดการสต๊อก
+                      </th>
+                    ) : null}
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100 text-sm">
@@ -361,12 +456,19 @@ export function InventoryView({
                         <td className="py-3.5 pl-5 pr-3 max-w-sm">
                           <div className="flex items-start gap-3">
                             {part.image_url ? (
-                              // eslint-disable-next-line @next/next/no-img-element
-                              <img
-                                src={part.image_url}
-                                alt={part.name}
-                                className="h-12 w-12 shrink-0 rounded-xl object-cover border border-slate-200 bg-white"
-                              />
+                              <button
+                                type="button"
+                                onClick={() => setPreviewPart(part)}
+                                title="คลิกเพื่อขยายดูรูปใหญ่"
+                                className="shrink-0 rounded-xl overflow-hidden border border-slate-200 bg-white hover:ring-2 hover:ring-orange-400 transition cursor-zoom-in"
+                              >
+                                {/* eslint-disable-next-line @next/next/no-img-element */}
+                                <img
+                                  src={part.image_url}
+                                  alt={part.name}
+                                  className="h-12 w-12 object-cover"
+                                />
+                              </button>
                             ) : (
                               <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl bg-slate-100 text-slate-400">
                                 <ImageIcon className="h-5 w-5" />
@@ -462,57 +564,67 @@ export function InventoryView({
                           {formatThaiDateTime(part.last_counted_at)}
                         </td>
 
-                        <td className="py-3.5 pl-3 pr-5 text-right align-top whitespace-nowrap">
-                          <div className="inline-flex items-center gap-1">
-                            <button
-                              type="button"
-                              onClick={() => onStockAction(part, "in")}
-                              title="รับเข้าสต๊อก"
-                              className="inline-flex items-center gap-1 rounded-lg bg-emerald-50 px-2.5 py-1.5 text-xs font-semibold text-emerald-700 hover:bg-emerald-100 cursor-pointer"
-                            >
-                              <Plus className="h-3.5 w-3.5" />
-                              รับเข้า
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => onStockAction(part, "out")}
-                              disabled={part.quantity <= 0}
-                              title="เบิกออกสต๊อก"
-                              className="inline-flex items-center gap-1 rounded-lg bg-rose-50 px-2.5 py-1.5 text-xs font-semibold text-rose-700 hover:bg-rose-100 disabled:opacity-40 cursor-pointer"
-                            >
-                              <Minus className="h-3.5 w-3.5" />
-                              เบิก
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() =>
-                                onStockAction(part, "count_adjust")
-                              }
-                              title="นับปรับยอด"
-                              className="rounded-lg bg-indigo-50 p-1.5 text-indigo-700 hover:bg-indigo-100 cursor-pointer"
-                            >
-                              <ClipboardCheck className="h-4 w-4" />
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => onEditPart(part)}
-                              title="แก้ไขข้อมูล"
-                              className="rounded-lg p-1.5 text-slate-500 hover:bg-slate-100 hover:text-slate-900 cursor-pointer"
-                            >
-                              <Pencil className="h-4 w-4" />
-                            </button>
-                            {canDelete ? (
-                              <button
-                                type="button"
-                                onClick={() => onDeletePart(part)}
-                                title="ลบรายการ"
-                                className="rounded-lg p-1.5 text-slate-400 hover:bg-rose-50 hover:text-rose-600 cursor-pointer"
-                              >
-                                <Trash2 className="h-4 w-4" />
-                              </button>
-                            ) : null}
-                          </div>
-                        </td>
+                        {hasAnyRowAction ? (
+                          <td className="py-3.5 pl-3 pr-5 text-right align-top whitespace-nowrap">
+                            <div className="inline-flex items-center gap-1">
+                              {canStockIn ? (
+                                <button
+                                  type="button"
+                                  onClick={() => onStockAction(part, "in")}
+                                  title="รับเข้าสต๊อก"
+                                  className="inline-flex items-center gap-1 rounded-lg bg-emerald-50 px-2.5 py-1.5 text-xs font-semibold text-emerald-700 hover:bg-emerald-100 cursor-pointer"
+                                >
+                                  <Plus className="h-3.5 w-3.5" />
+                                  รับเข้า
+                                </button>
+                              ) : null}
+                              {canStockOut ? (
+                                <button
+                                  type="button"
+                                  onClick={() => onStockAction(part, "out")}
+                                  disabled={part.quantity <= 0}
+                                  title="เบิกออกสต๊อก"
+                                  className="inline-flex items-center gap-1 rounded-lg bg-rose-50 px-2.5 py-1.5 text-xs font-semibold text-rose-700 hover:bg-rose-100 disabled:opacity-40 cursor-pointer"
+                                >
+                                  <Minus className="h-3.5 w-3.5" />
+                                  เบิก
+                                </button>
+                              ) : null}
+                              {canStockCount ? (
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    onStockAction(part, "count_adjust")
+                                  }
+                                  title="นับปรับยอด"
+                                  className="rounded-lg bg-indigo-50 p-1.5 text-indigo-700 hover:bg-indigo-100 cursor-pointer"
+                                >
+                                  <ClipboardCheck className="h-4 w-4" />
+                                </button>
+                              ) : null}
+                              {canManageParts ? (
+                                <button
+                                  type="button"
+                                  onClick={() => onEditPart(part)}
+                                  title="แก้ไขข้อมูล"
+                                  className="rounded-lg p-1.5 text-slate-500 hover:bg-slate-100 hover:text-slate-900 cursor-pointer"
+                                >
+                                  <Pencil className="h-4 w-4" />
+                                </button>
+                              ) : null}
+                              {canDelete ? (
+                                <button
+                                  type="button"
+                                  onClick={() => onDeletePart(part)}
+                                  title="ลบรายการ"
+                                  className="rounded-lg p-1.5 text-slate-400 hover:bg-rose-50 hover:text-rose-600 cursor-pointer"
+                                >
+                                  <Trash2 className="h-4 w-4" />
+                                </button>
+                              ) : null}
+                            </div>
+                          </td>
+                        ) : null}
                       </tr>
                     );
                   })}
@@ -540,12 +652,19 @@ export function InventoryView({
                   <div className="flex items-start justify-between gap-3">
                     <div className="flex items-start gap-3 min-w-0">
                       {part.image_url ? (
-                        // eslint-disable-next-line @next/next/no-img-element
-                        <img
-                          src={part.image_url}
-                          alt={part.name}
-                          className="h-14 w-14 shrink-0 rounded-xl object-cover border border-slate-200 bg-white"
-                        />
+                        <button
+                          type="button"
+                          onClick={() => setPreviewPart(part)}
+                          title="แตะเพื่อขยายดูรูปใหญ่"
+                          className="shrink-0 rounded-xl overflow-hidden border border-slate-200 bg-white active:scale-95 transition cursor-zoom-in"
+                        >
+                          {/* eslint-disable-next-line @next/next/no-img-element */}
+                          <img
+                            src={part.image_url}
+                            alt={part.name}
+                            className="h-14 w-14 object-cover"
+                          />
+                        </button>
                       ) : null}
                       <div className="min-w-0">
                         <div className="flex flex-wrap items-center gap-1.5">
@@ -624,61 +743,112 @@ export function InventoryView({
                     </span>
                   </div>
 
-                  <div className="grid grid-cols-4 gap-2 pt-1">
-                    <button
-                      type="button"
-                      onClick={() => onStockAction(part, "in")}
-                      className="flex items-center justify-center gap-1 rounded-xl bg-emerald-50 py-2.5 text-xs font-semibold text-emerald-700 active:scale-95 transition cursor-pointer"
-                    >
-                      <Plus className="h-3.5 w-3.5" />
-                      รับเข้า
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => onStockAction(part, "out")}
-                      disabled={part.quantity <= 0}
-                      className="flex items-center justify-center gap-1 rounded-xl bg-rose-50 py-2.5 text-xs font-semibold text-rose-700 disabled:opacity-40 active:scale-95 transition cursor-pointer"
-                    >
-                      <Minus className="h-3.5 w-3.5" />
-                      เบิก
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => onStockAction(part, "count_adjust")}
-                      className="flex items-center justify-center gap-1 rounded-xl bg-indigo-50 py-2.5 text-xs font-semibold text-indigo-700 active:scale-95 transition cursor-pointer"
-                    >
-                      <ClipboardCheck className="h-3.5 w-3.5" />
-                      นับยอด
-                    </button>
-                    <div
-                      className={`grid gap-1 ${canDelete ? "grid-cols-2" : "grid-cols-1"}`}
-                    >
-                      <button
-                        type="button"
-                        onClick={() => onEditPart(part)}
-                        aria-label="แก้ไข"
-                        className="flex items-center justify-center rounded-xl bg-slate-100 py-2.5 text-slate-600 active:scale-95 cursor-pointer"
-                      >
-                        <Pencil className="h-3.5 w-3.5" />
-                      </button>
+                  {hasAnyRowAction ? (
+                    <div className="flex flex-wrap gap-2 pt-1">
+                      {canStockIn ? (
+                        <button
+                          type="button"
+                          onClick={() => onStockAction(part, "in")}
+                          className="flex-1 min-w-18 flex items-center justify-center gap-1 rounded-xl bg-emerald-50 py-2.5 px-2 text-xs font-semibold text-emerald-700 active:scale-95 transition cursor-pointer"
+                        >
+                          <Plus className="h-3.5 w-3.5" />
+                          รับเข้า
+                        </button>
+                      ) : null}
+                      {canStockOut ? (
+                        <button
+                          type="button"
+                          onClick={() => onStockAction(part, "out")}
+                          disabled={part.quantity <= 0}
+                          className="flex-1 min-w-18 flex items-center justify-center gap-1 rounded-xl bg-rose-50 py-2.5 px-2 text-xs font-semibold text-rose-700 disabled:opacity-40 active:scale-95 transition cursor-pointer"
+                        >
+                          <Minus className="h-3.5 w-3.5" />
+                          เบิก
+                        </button>
+                      ) : null}
+                      {canStockCount ? (
+                        <button
+                          type="button"
+                          onClick={() => onStockAction(part, "count_adjust")}
+                          className="flex-1 min-w-18 flex items-center justify-center gap-1 rounded-xl bg-indigo-50 py-2.5 px-2 text-xs font-semibold text-indigo-700 active:scale-95 transition cursor-pointer"
+                        >
+                          <ClipboardCheck className="h-3.5 w-3.5" />
+                          นับยอด
+                        </button>
+                      ) : null}
+                      {canManageParts ? (
+                        <button
+                          type="button"
+                          onClick={() => onEditPart(part)}
+                          aria-label="แก้ไข"
+                          className="flex items-center justify-center rounded-xl bg-slate-100 py-2.5 px-3 text-slate-600 active:scale-95 cursor-pointer"
+                        >
+                          <Pencil className="h-3.5 w-3.5" />
+                        </button>
+                      ) : null}
                       {canDelete ? (
                         <button
                           type="button"
                           onClick={() => onDeletePart(part)}
                           aria-label="ลบ"
-                          className="flex items-center justify-center rounded-xl bg-slate-100 py-2.5 text-rose-500 active:scale-95 cursor-pointer"
+                          className="flex items-center justify-center rounded-xl bg-slate-100 py-2.5 px-3 text-rose-500 active:scale-95 cursor-pointer"
                         >
                           <Trash2 className="h-3.5 w-3.5" />
                         </button>
                       ) : null}
                     </div>
-                  </div>
+                  ) : null}
                 </article>
               );
             })}
           </div>
         </>
       )}
+
+      {/* Part Image Lightbox Preview */}
+      {previewPart?.image_url ? (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label={`รูปภาพ ${previewPart.name}`}
+          onClick={() => setPreviewPart(null)}
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/80 backdrop-blur-xs p-4"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-lg rounded-3xl bg-white overflow-hidden shadow-2xl"
+          >
+            <div className="flex items-center justify-between gap-2 px-4 py-3 border-b border-slate-200">
+              <div className="min-w-0">
+                <p className="text-sm font-bold text-slate-900 truncate">
+                  {previewPart.name}
+                </p>
+                <p className="text-xs text-slate-500">
+                  {previewPart.sku}
+                  {previewPart.location ? ` • ชั้นวาง: ${previewPart.location}` : ""}
+                  {previewPart.vehicle_model ? ` • ${previewPart.vehicle_model}` : ""}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setPreviewPart(null)}
+                aria-label="ปิดรูปภาพ"
+                className="rounded-xl p-1.5 text-slate-400 hover:bg-slate-100 hover:text-slate-700 cursor-pointer"
+              >
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+            <div className="bg-slate-100 flex items-center justify-center max-h-[70vh] overflow-hidden p-2">
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img
+                src={previewPart.image_url}
+                alt={previewPart.name}
+                className="max-h-[66vh] w-auto object-contain rounded-xl"
+              />
+            </div>
+          </div>
+        </div>
+      ) : null}
     </div>
   );
 }

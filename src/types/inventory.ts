@@ -1,6 +1,29 @@
 export type MovementType = "in" | "out" | "count_adjust";
 export type AdminRole = "owner" | "admin" | "staff";
+export type ConfigurableRole = "admin" | "staff";
 export type JobOrderStatus = "quote" | "in_progress" | "completed" | "cancelled";
+
+export type PermissionKey =
+  | "view_cost"
+  | "view_profit_revenue"
+  | "view_reports"
+  | "stock_out"
+  | "stock_in"
+  | "stock_count"
+  | "manage_parts"
+  | "delete_records"
+  | "view_history"
+  | "view_reorder"
+  | "view_jobs"
+  | "manage_jobs"
+  | "manage_settings";
+
+export type RolePermissionSet = Record<PermissionKey, boolean>;
+
+export interface RolePermissionsConfig {
+  admin: RolePermissionSet;
+  staff: RolePermissionSet;
+}
 
 export interface Category {
   id: number;
@@ -99,6 +122,7 @@ export interface ShopSettings {
   line_target_id: string;
   notify_on_low_stock: boolean;
   daily_summary_time: string;
+  role_permissions?: RolePermissionsConfig;
 }
 
 export interface AdminProfile {

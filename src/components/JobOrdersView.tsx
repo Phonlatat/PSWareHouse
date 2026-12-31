@@ -23,6 +23,8 @@ import {
 interface JobOrdersViewProps {
   jobs: JobOrder[];
   canViewCost: boolean;
+  canViewProfitRevenue: boolean;
+  canManageJobs: boolean;
   saving: boolean;
   onCreateJob: () => void;
   onEditJob: (job: JobOrder) => void;
@@ -58,6 +60,8 @@ const STATUS_META: Record<
 export function JobOrdersView({
   jobs,
   canViewCost,
+  canViewProfitRevenue,
+  canManageJobs,
   saving,
   onCreateJob,
   onEditJob,
@@ -67,10 +71,12 @@ export function JobOrdersView({
 }: JobOrdersViewProps) {
   const [search, setSearch] = useState("");
   const [statusFilter, setStatusFilter] = useState<StatusFilter>("all");
+  const showProfit = canViewCost && canViewProfitRevenue;
 
   const summary = useMemo(() => {
     let activeCount = 0;
     let quoteCount = 0;
+    let completedCount = 0;
     let completedRevenue = 0;
     let completedProfit = 0;
 
@@ -78,6 +84,7 @@ export function JobOrdersView({
       if (job.status === "in_progress") activeCount += 1;
       if (job.status === "quote") quoteCount += 1;
       if (job.status === "completed") {
+        completedCount += 1;
         const partsSell = job.items.reduce(
           (s, i) => s + i.quantity * Number(i.unit_price),
           0
@@ -95,7 +102,13 @@ export function JobOrdersView({
       }
     }
 
-    return { activeCount, quoteCount, completedRevenue, completedProfit };
+    return {
+      activeCount,
+      quoteCount,
+      completedCount,
+      completedRevenue,
+      completedProfit,
+    };
   }, [jobs]);
 
   const filtered = useMemo(() => {
@@ -133,18 +146,20 @@ export function JobOrdersView({
         </div>
         <div className="rounded-2xl bg-white p-4 shadow-xs ring-1 ring-slate-200/80">
           <p className="text-xs font-medium text-slate-500">
-            ยอดขายงานเสร็จสิ้น
+            {canViewProfitRevenue ? "ยอดขายงานเสร็จสิ้น" : "งานเสร็จสิ้นแล้ว"}
           </p>
           <p className="mt-1.5 text-xl sm:text-2xl font-bold text-slate-900 truncate">
-            {formatCurrency(summary.completedRevenue)}
+            {canViewProfitRevenue
+              ? formatCurrency(summary.completedRevenue)
+              : `${summary.completedCount} คัน`}
           </p>
         </div>
         <div className="rounded-2xl bg-white p-4 shadow-xs ring-1 ring-slate-200/80">
           <p className="text-xs font-medium text-slate-500">
-            {canViewCost ? "กำไรขั้นต้น (รวมค่าแรง)" : "ใบงานทั้งหมด"}
+            {showProfit ? "กำไรขั้นต้น (รวมค่าแรง)" : "ใบงานทั้งหมด"}
           </p>
           <p className="mt-1.5 text-xl sm:text-2xl font-bold text-emerald-700 truncate">
-            {canViewCost
+            {showProfit
               ? formatCurrency(summary.completedProfit)
               : `${jobs.length} ใบ`}
           </p>
@@ -164,14 +179,16 @@ export function JobOrdersView({
               className="w-full rounded-xl border border-slate-300 bg-slate-50/60 py-2.5 pl-10 pr-4 text-sm text-slate-900 focus:border-orange-500 focus:bg-white focus:outline-none"
             />
           </div>
-          <button
-            type="button"
-            onClick={onCreateJob}
-            className="inline-flex shrink-0 items-center justify-center gap-1.5 rounded-xl bg-orange-600 px-4 py-2.5 text-sm font-semibold text-white shadow-xs hover:bg-orange-700 cursor-pointer"
-          >
-            <Plus className="h-4 w-4" />
-            เปิดใบงานซ่อมใหม่
-          </button>
+          {canManageJobs ? (
+            <button
+              type="button"
+              onClick={onCreateJob}
+              className="inline-flex shrink-0 items-center justify-center gap-1.5 rounded-xl bg-orange-600 px-4 py-2.5 text-sm font-semibold text-white shadow-xs hover:bg-orange-700 cursor-pointer"
+            >
+              <Plus className="h-4 w-4" />
+              เปิดใบงานซ่อมใหม่
+            </button>
+          ) : null}
         </div>
 
         <div className="flex flex-wrap gap-1.5">
@@ -207,14 +224,16 @@ export function JobOrdersView({
           <p className="mt-3 text-sm font-semibold text-slate-700">
             ยังไม่มีใบงานซ่อมที่ตรงกับเงื่อนไข
           </p>
-          <button
-            type="button"
-            onClick={onCreateJob}
-            className="mt-4 inline-flex items-center gap-1.5 rounded-xl bg-orange-600 px-4 py-2 text-sm font-semibold text-white hover:bg-orange-700 cursor-pointer"
-          >
-            <Plus className="h-4 w-4" />
-            เปิดใบงานซ่อมใหม่
-          </button>
+          {canManageJobs ? (
+            <button
+              type="button"
+              onClick={onCreateJob}
+              className="mt-4 inline-flex items-center gap-1.5 rounded-xl bg-orange-600 px-4 py-2 text-sm font-semibold text-white hover:bg-orange-700 cursor-pointer"
+            >
+              <Plus className="h-4 w-4" />
+              เปิดใบงานซ่อมใหม่
+            </button>
+          ) : null}
         </div>
       ) : (
         <div className="space-y-3.5">
@@ -301,7 +320,7 @@ export function JobOrdersView({
                       อะไหล่ {formatCurrency(partsSell)} + ค่าแรง{" "}
                       {formatCurrency(Number(job.labor_cost))}
                     </p>
-                    {canViewCost ? (
+                    {showProfit ? (
                       <p className="text-xs font-semibold text-emerald-700 mt-0.5">
                         กำไรขั้นต้น {formatCurrency(profit)}
                       </p>
@@ -335,7 +354,8 @@ export function JobOrdersView({
 
                 {/* Action Bar */}
                 <div className="flex flex-wrap items-center justify-end gap-2 pt-2 border-t border-slate-100">
-                  {!job.stock_deducted &&
+                  {canManageJobs &&
+                  !job.stock_deducted &&
                   job.status !== "cancelled" &&
                   hasInventoryItems ? (
                     <button
@@ -349,7 +369,7 @@ export function JobOrdersView({
                     </button>
                   ) : null}
 
-                  {job.status === "in_progress" ? (
+                  {canManageJobs && job.status === "in_progress" ? (
                     <button
                       type="button"
                       disabled={saving}
@@ -370,14 +390,16 @@ export function JobOrdersView({
                     พิมพ์ใบเสร็จ / เสนอราคา
                   </button>
 
-                  <button
-                    type="button"
-                    onClick={() => onEditJob(job)}
-                    className="inline-flex items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer"
-                  >
-                    <Pencil className="h-3.5 w-3.5" />
-                    แก้ไข
-                  </button>
+                  {canManageJobs ? (
+                    <button
+                      type="button"
+                      onClick={() => onEditJob(job)}
+                      className="inline-flex items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer"
+                    >
+                      <Pencil className="h-3.5 w-3.5" />
+                      แก้ไข
+                    </button>
+                  ) : null}
                 </div>
               </article>
             );

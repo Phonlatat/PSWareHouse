@@ -79,6 +79,15 @@ export function PartFormModal({
 
   useEffect(() => {
     if (!open) return;
+    function onKeyDown(e: KeyboardEvent) {
+      if (e.key === "Escape" && !saving) onClose();
+    }
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [open, saving, onClose]);
+
+  useEffect(() => {
+    if (!open) return;
     setError(null);
     if (editingPart) {
       setForm({

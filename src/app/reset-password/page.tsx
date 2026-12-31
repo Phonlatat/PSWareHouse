@@ -11,6 +11,7 @@ import {
   ArrowLeft,
 } from "lucide-react";
 import { createClient } from "@/lib/supabase/client";
+import { MIN_PASSWORD_LENGTH } from "@/lib/auth-identifier";
 
 export default function ResetPasswordPage() {
   const router = useRouter();
@@ -24,8 +25,8 @@ export default function ResetPasswordPage() {
     e.preventDefault();
     setError(null);
 
-    if (password.length < 8) {
-      setError("รหัสผ่านใหม่ต้องมีอย่างน้อย 8 ตัวอักษร");
+    if (password.length < MIN_PASSWORD_LENGTH) {
+      setError(`รหัสผ่านใหม่ต้องมีอย่างน้อย ${MIN_PASSWORD_LENGTH} ตัวอักษร`);
       return;
     }
     if (password !== confirmPassword) {
@@ -100,7 +101,7 @@ export default function ResetPasswordPage() {
                 htmlFor="new-password"
                 className="block text-sm font-medium text-slate-700 mb-1"
               >
-                รหัสผ่านใหม่ (อย่างน้อย 8 ตัวอักษร)
+                รหัสผ่านใหม่ (อย่างน้อย {MIN_PASSWORD_LENGTH} ตัวอักษร)
               </label>
               <div className="relative">
                 <Lock className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
@@ -108,10 +109,10 @@ export default function ResetPasswordPage() {
                   id="new-password"
                   type="password"
                   required
-                  minLength={8}
+                  minLength={MIN_PASSWORD_LENGTH}
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
-                  placeholder="••••••••"
+                  placeholder="••••••"
                   className="w-full rounded-xl border border-slate-300 py-3 pl-10 pr-4 text-sm text-slate-900 focus:border-orange-500 focus:outline-none focus:ring-4 focus:ring-orange-500/15"
                 />
               </div>
@@ -130,10 +131,10 @@ export default function ResetPasswordPage() {
                   id="confirm-password"
                   type="password"
                   required
-                  minLength={8}
+                  minLength={MIN_PASSWORD_LENGTH}
                   value={confirmPassword}
                   onChange={(e) => setConfirmPassword(e.target.value)}
-                  placeholder="••••••••"
+                  placeholder="••••••"
                   className="w-full rounded-xl border border-slate-300 py-3 pl-10 pr-4 text-sm text-slate-900 focus:border-orange-500 focus:outline-none focus:ring-4 focus:ring-orange-500/15"
                 />
               </div>

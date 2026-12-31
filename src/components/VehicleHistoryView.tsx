@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import {
   Search,
   Car,
@@ -9,6 +9,7 @@ import {
   Wrench,
   User,
   Printer,
+  Phone,
 } from "lucide-react";
 import type { JobOrder } from "@/types/inventory";
 import {
@@ -40,6 +41,19 @@ export function VehicleHistoryView({
 }: VehicleHistoryViewProps) {
   const [search, setSearch] = useState("");
   const [selectedPlate, setSelectedPlate] = useState<string | null>(null);
+  const detailRef = useRef<HTMLDivElement>(null);
+
+  function handleSelectVehicle(plate: string) {
+    setSelectedPlate(plate);
+    if (window.innerWidth < 1024) {
+      window.setTimeout(() => {
+        detailRef.current?.scrollIntoView({
+          behavior: "smooth",
+          block: "start",
+        });
+      }, 50);
+    }
+  }
 
   const vehicles = useMemo(() => {
     const map = new Map<string, VehicleGroup>();
@@ -166,7 +180,7 @@ export function VehicleHistoryView({
                 <button
                   key={v.plate}
                   type="button"
-                  onClick={() => setSelectedPlate(v.plate)}
+                  onClick={() => handleSelectVehicle(v.plate)}
                   className={`w-full text-left rounded-2xl p-4 shadow-xs ring-1 transition cursor-pointer ${
                     isSelected
                       ? "bg-slate-900 text-white ring-slate-900"
@@ -222,7 +236,7 @@ export function VehicleHistoryView({
 
           {/* Selected Vehicle Timeline */}
           {activeVehicle ? (
-            <div className="lg:col-span-8 space-y-3.5">
+            <div ref={detailRef} className="lg:col-span-8 space-y-3.5 scroll-mt-20">
               <div className="rounded-2xl bg-white p-5 shadow-xs ring-1 ring-slate-200/80">
                 <div className="flex flex-wrap items-start justify-between gap-3">
                   <div>
@@ -237,9 +251,17 @@ export function VehicleHistoryView({
                       {activeVehicle.customerName ? (
                         <span className="inline-flex items-center gap-1">
                           <User className="h-3.5 w-3.5 text-slate-400" />
-                          {activeVehicle.customerName}{" "}
-                          {activeVehicle.customerPhone}
+                          {activeVehicle.customerName}
                         </span>
+                      ) : null}
+                      {activeVehicle.customerPhone ? (
+                        <a
+                          href={`tel:${activeVehicle.customerPhone.replace(/[^0-9+]/g, "")}`}
+                          className="inline-flex items-center gap-1 rounded-lg bg-emerald-50 px-2 py-0.5 font-semibold text-emerald-700 hover:bg-emerald-100"
+                        >
+                          <Phone className="h-3 w-3" />
+                          {activeVehicle.customerPhone}
+                        </a>
                       ) : null}
                       {activeVehicle.latestMileage ? (
                         <span className="inline-flex items-center gap-1">

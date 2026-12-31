@@ -1,7 +1,7 @@
 "use client";
 
-import { useState, useEffect, type FormEvent } from "react";
-import { X, Plus, Trash2, Wrench, Save, AlertCircle } from "lucide-react";
+import { useState, useEffect, useMemo, type FormEvent } from "react";
+import { X, Plus, Trash2, Wrench, Save, AlertCircle, Search } from "lucide-react";
 import type {
   JobOrder,
   JobOrderFormInput,
@@ -15,6 +15,7 @@ interface JobOrderModalProps {
   editingJob: JobOrder | null;
   parts: Part[];
   canViewCost: boolean;
+  canViewProfitRevenue: boolean;
   saving: boolean;
   onClose: () => void;
   onSubmit: (input: JobOrderFormInput, editingJobId?: number) => Promise<void>;
@@ -42,17 +43,43 @@ export function JobOrderModal({
   editingJob,
   parts,
   canViewCost,
+  canViewProfitRevenue,
   saving,
   onClose,
   onSubmit,
 }: JobOrderModalProps) {
   const [form, setForm] = useState<JobOrderFormInput>(createEmptyJob);
   const [selectedPartId, setSelectedPartId] = useState<string>("");
+  const [partSearch, setPartSearch] = useState<string>("");
   const [error, setError] = useState<string | null>(null);
+
+  const filteredPartsForSelect = useMemo(() => {
+    const q = partSearch.trim().toLowerCase();
+    if (!q) return parts;
+    return parts.filter(
+      (p) =>
+        p.name.toLowerCase().includes(q) ||
+        p.sku.toLowerCase().includes(q) ||
+        p.brand.toLowerCase().includes(q) ||
+        p.vehicle_model.toLowerCase().includes(q) ||
+        p.location.toLowerCase().includes(q)
+    );
+  }, [parts, partSearch]);
+
+  useEffect(() => {
+    if (!open) return;
+    function onKeyDown(e: KeyboardEvent) {
+      if (e.key === "Escape" && !saving) onClose();
+    }
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [open, saving, onClose]);
 
   useEffect(() => {
     if (!open) return;
     setError(null);
+    setPartSearch("");
+    setSelectedPartId("");
     setSelectedPartId("");
     if (editingJob) {
       setForm({
@@ -424,38 +451,54 @@ export function JobOrderModal({
             </div>
 
             {!isItemsLocked ? (
-              <div className="flex flex-col sm:flex-row gap-2">
-                <select
-                  value={selectedPartId}
-                  onChange={(e) => setSelectedPartId(e.target.value)}
-                  className="flex-1 rounded-xl border border-slate-300 bg-white px-3 py-2.5 text-sm text-slate-900 focus:border-orange-500 focus:outline-none"
-                >
-                  <option value="">-- เลือกอะไหล่จากคลังสต๊อก --</option>
-                  {parts.map((part) => (
-                    <option key={part.id} value={String(part.id)}>
-                      [{part.sku}] {part.name} (เหลือ{" "}
-                      {formatNumber(part.quantity)} {part.unit} •{" "}
-                      {formatCurrency(Number(part.sell_price))})
+              <div className="space-y-2">
+                <div className="relative">
+                  <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+                  <input
+                    type="search"
+                    value={partSearch}
+                    onChange={(e) => setPartSearch(e.target.value)}
+                    placeholder="พิมพ์กรองอะไหล่ตามชื่อ, รหัส SKU, รุ่นรถ หรือชั้นวาง..."
+                    className="w-full rounded-xl border border-slate-300 bg-white py-2 pl-9 pr-3 text-xs sm:text-sm text-slate-900 focus:border-orange-500 focus:outline-none"
+                  />
+                </div>
+                <div className="flex flex-col sm:flex-row gap-2">
+                  <select
+                    value={selectedPartId}
+                    onChange={(e) => setSelectedPartId(e.target.value)}
+                    className="flex-1 rounded-xl border border-slate-300 bg-white px-3 py-2.5 text-sm text-slate-900 focus:border-orange-500 focus:outline-none"
+                  >
+                    <option value="">
+                      {partSearch.trim()
+                        ? `-- พบ ${filteredPartsForSelect.length} รายการ (เลือกอะไหล่) --`
+                        : `-- เลือกอะไหล่จากคลังสต๊อก (${parts.length}) --`}
                     </option>
-                  ))}
-                </select>
-                <div className="flex gap-2">
-                  <button
-                    type="button"
-                    onClick={handleAddSelectedPart}
-                    disabled={!selectedPartId}
-                    className="inline-flex items-center gap-1 rounded-xl bg-slate-900 px-3.5 py-2.5 text-xs font-semibold text-white hover:bg-slate-800 disabled:opacity-40 cursor-pointer"
-                  >
-                    <Plus className="h-4 w-4" />
-                    เพิ่มจากคลัง
-                  </button>
-                  <button
-                    type="button"
-                    onClick={handleAddCustomItem}
-                    className="inline-flex items-center gap-1 rounded-xl border border-slate-300 bg-white px-3 py-2.5 text-xs font-semibold text-slate-700 hover:bg-slate-100 cursor-pointer"
-                  >
-                    + อะไหล่นอกคลัง
-                  </button>
+                    {filteredPartsForSelect.map((part) => (
+                      <option key={part.id} value={String(part.id)}>
+                        [{part.sku}] {part.name} (เหลือ{" "}
+                        {formatNumber(part.quantity)} {part.unit} •{" "}
+                        {formatCurrency(Number(part.sell_price))})
+                      </option>
+                    ))}
+                  </select>
+                  <div className="flex gap-2">
+                    <button
+                      type="button"
+                      onClick={handleAddSelectedPart}
+                      disabled={!selectedPartId}
+                      className="inline-flex items-center gap-1 rounded-xl bg-slate-900 px-3.5 py-2.5 text-xs font-semibold text-white hover:bg-slate-800 disabled:opacity-40 cursor-pointer"
+                    >
+                      <Plus className="h-4 w-4" />
+                      เพิ่มจากคลัง
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleAddCustomItem}
+                      className="inline-flex items-center gap-1 rounded-xl border border-slate-300 bg-white px-3 py-2.5 text-xs font-semibold text-slate-700 hover:bg-slate-100 cursor-pointer"
+                    >
+                      + อะไหล่นอกคลัง
+                    </button>
+                  </div>
                 </div>
               </div>
             ) : null}
@@ -654,10 +697,12 @@ export function JobOrderModal({
                     <span>ต้นทุนอะไหล่</span>
                     <span>{formatCurrency(partsCostSubtotal)}</span>
                   </div>
-                  <div className="flex justify-between font-bold text-emerald-300">
-                    <span>กำไรขั้นต้น (รวมค่าแรง)</span>
-                    <span>{formatCurrency(netProfit)}</span>
-                  </div>
+                  {canViewProfitRevenue ? (
+                    <div className="flex justify-between font-bold text-emerald-300">
+                      <span>กำไรขั้นต้น (รวมค่าแรง)</span>
+                      <span>{formatCurrency(netProfit)}</span>
+                    </div>
+                  ) : null}
                 </div>
               ) : null}
             </div>

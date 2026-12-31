@@ -27,6 +27,7 @@ interface ReorderViewProps {
   suppliers: Supplier[];
   settings: ShopSettings;
   canViewCost: boolean;
+  canStockIn: boolean;
   onQuickStockIn: (part: Part) => void;
   onNotifyToast: (type: "success" | "error", message: string) => void;
 }
@@ -36,6 +37,7 @@ export function ReorderView({
   suppliers,
   settings,
   canViewCost,
+  canStockIn,
   onQuickStockIn,
   onNotifyToast,
 }: ReorderViewProps) {
@@ -438,14 +440,16 @@ export function ReorderView({
                             </span>
                           </div>
 
-                          <button
-                            type="button"
-                            onClick={() => onQuickStockIn(part)}
-                            className="inline-flex items-center gap-1 rounded-xl bg-emerald-50 px-3 py-2 text-xs font-semibold text-emerald-700 hover:bg-emerald-100 cursor-pointer"
-                          >
-                            <Plus className="h-3.5 w-3.5" />
-                            รับของเข้า
-                          </button>
+                          {canStockIn ? (
+                            <button
+                              type="button"
+                              onClick={() => onQuickStockIn(part)}
+                              className="inline-flex items-center gap-1 rounded-xl bg-emerald-50 px-3 py-2 text-xs font-semibold text-emerald-700 hover:bg-emerald-100 cursor-pointer"
+                            >
+                              <Plus className="h-3.5 w-3.5" />
+                              รับของเข้า
+                            </button>
+                          ) : null}
                         </div>
                       </div>
                     );

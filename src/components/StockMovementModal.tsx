@@ -17,6 +17,9 @@ interface StockMovementModalProps {
   part: Part | null;
   initialType: MovementType;
   canViewCost: boolean;
+  canStockIn: boolean;
+  canStockOut: boolean;
+  canStockCount: boolean;
   saving: boolean;
   onClose: () => void;
   onSubmit: (input: StockActionInput) => Promise<void>;
@@ -72,6 +75,9 @@ export function StockMovementModal({
   part,
   initialType,
   canViewCost,
+  canStockIn,
+  canStockOut,
+  canStockCount,
   saving,
   onClose,
   onSubmit,
@@ -82,6 +88,15 @@ export function StockMovementModal({
   const [referenceNo, setReferenceNo] = useState("");
   const [note, setNote] = useState("");
   const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    function onKeyDown(e: KeyboardEvent) {
+      if (e.key === "Escape" && !saving) onClose();
+    }
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [open, saving, onClose]);
 
   useEffect(() => {
     if (!open || !part) return;
@@ -156,12 +171,18 @@ export function StockMovementModal({
 
   return (
     <div
+      onClick={() => {
+        if (!saving) onClose();
+      }}
       className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-slate-950/60 backdrop-blur-xs p-0 sm:p-4"
       role="dialog"
       aria-modal="true"
       aria-labelledby="movement-modal-title"
     >
-      <div className="w-full sm:max-w-lg max-h-[92vh] flex flex-col rounded-t-3xl sm:rounded-3xl bg-white shadow-2xl overflow-hidden">
+      <div
+        onClick={(e) => e.stopPropagation()}
+        className="w-full sm:max-w-lg max-h-[92vh] flex flex-col rounded-t-3xl sm:rounded-3xl bg-white shadow-2xl overflow-hidden"
+      >
         {/* Header */}
         <div className="flex items-start justify-between border-b border-slate-200 px-5 py-4">
           <div className="pr-3">
@@ -191,43 +212,49 @@ export function StockMovementModal({
         </div>
 
         {/* Mode Tabs */}
-        <div className="grid grid-cols-3 gap-1.5 bg-slate-100 p-1.5 mx-5 mt-4 rounded-2xl">
-          <button
-            type="button"
-            onClick={() => handleModeSwitch("in")}
-            className={`flex items-center justify-center gap-1.5 rounded-xl py-2 text-xs sm:text-sm font-semibold transition cursor-pointer ${
-              mode === "in"
-                ? "bg-white text-emerald-700 shadow-xs"
-                : "text-slate-600 hover:text-slate-900"
-            }`}
-          >
-            <ArrowDownToLine className="h-4 w-4" />
-            รับเข้า
-          </button>
-          <button
-            type="button"
-            onClick={() => handleModeSwitch("out")}
-            className={`flex items-center justify-center gap-1.5 rounded-xl py-2 text-xs sm:text-sm font-semibold transition cursor-pointer ${
-              mode === "out"
-                ? "bg-white text-rose-700 shadow-xs"
-                : "text-slate-600 hover:text-slate-900"
-            }`}
-          >
-            <ArrowUpFromLine className="h-4 w-4" />
-            เบิกออก
-          </button>
-          <button
-            type="button"
-            onClick={() => handleModeSwitch("count_adjust")}
-            className={`flex items-center justify-center gap-1.5 rounded-xl py-2 text-xs sm:text-sm font-semibold transition cursor-pointer ${
-              mode === "count_adjust"
-                ? "bg-white text-indigo-700 shadow-xs"
-                : "text-slate-600 hover:text-slate-900"
-            }`}
-          >
-            <ClipboardCheck className="h-4 w-4" />
-            นับปรับยอด
-          </button>
+        <div className="flex gap-1.5 bg-slate-100 p-1.5 mx-5 mt-4 rounded-2xl">
+          {canStockIn ? (
+            <button
+              type="button"
+              onClick={() => handleModeSwitch("in")}
+              className={`flex-1 flex items-center justify-center gap-1.5 rounded-xl py-2 text-xs sm:text-sm font-semibold transition cursor-pointer ${
+                mode === "in"
+                  ? "bg-white text-emerald-700 shadow-xs"
+                  : "text-slate-600 hover:text-slate-900"
+              }`}
+            >
+              <ArrowDownToLine className="h-4 w-4" />
+              รับเข้า
+            </button>
+          ) : null}
+          {canStockOut ? (
+            <button
+              type="button"
+              onClick={() => handleModeSwitch("out")}
+              className={`flex-1 flex items-center justify-center gap-1.5 rounded-xl py-2 text-xs sm:text-sm font-semibold transition cursor-pointer ${
+                mode === "out"
+                  ? "bg-white text-rose-700 shadow-xs"
+                  : "text-slate-600 hover:text-slate-900"
+              }`}
+            >
+              <ArrowUpFromLine className="h-4 w-4" />
+              เบิกออก
+            </button>
+          ) : null}
+          {canStockCount ? (
+            <button
+              type="button"
+              onClick={() => handleModeSwitch("count_adjust")}
+              className={`flex-1 flex items-center justify-center gap-1.5 rounded-xl py-2 text-xs sm:text-sm font-semibold transition cursor-pointer ${
+                mode === "count_adjust"
+                  ? "bg-white text-indigo-700 shadow-xs"
+                  : "text-slate-600 hover:text-slate-900"
+              }`}
+            >
+              <ClipboardCheck className="h-4 w-4" />
+              นับปรับยอด
+            </button>
+          ) : null}
         </div>
 
         <form

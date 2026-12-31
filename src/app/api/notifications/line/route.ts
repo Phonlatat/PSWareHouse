@@ -1,6 +1,8 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { getSupabaseConfig } from "@/lib/supabase/config";
 import { createClient } from "@/lib/supabase/server";
+import { getEffectivePermissions } from "@/lib/permissions";
+import type { AdminRole } from "@/types/inventory";
 
 interface LineAlertBody {
   targetId?: string;
@@ -36,15 +38,33 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    const { data: adminRecord } = await supabase
-      .from("admin_users")
-      .select("is_active")
-      .eq("user_id", user.id)
-      .maybeSingle();
+    const [{ data: adminRecord }, { data: settingRow }] = await Promise.all([
+      supabase
+        .from("admin_users")
+        .select("role, is_active")
+        .eq("user_id", user.id)
+        .maybeSingle(),
+      supabase
+        .from("shop_settings")
+        .select("role_permissions")
+        .eq("id", 1)
+        .maybeSingle(),
+    ]);
 
     if (!adminRecord?.is_active) {
       return NextResponse.json(
         { ok: false, error: "บัญชีนี้ไม่มีสิทธิ์ใช้งานฟังก์ชันนี้" },
+        { status: 403 }
+      );
+    }
+
+    const perms = getEffectivePermissions(
+      adminRecord.role as AdminRole,
+      settingRow?.role_permissions
+    );
+    if (!perms.manage_settings && !perms.view_reorder) {
+      return NextResponse.json(
+        { ok: false, error: "ตำแหน่งของคุณไม่มีสิทธิ์ส่งแจ้งเตือน LINE" },
         { status: 403 }
       );
     }

@@ -14,8 +14,14 @@ import {
   ShieldCheck,
   CheckCircle2,
   ArrowLeft,
+  UserPlus,
+  User,
 } from "lucide-react";
 import { createClient } from "@/lib/supabase/client";
+import {
+  MIN_PASSWORD_LENGTH,
+  resolveLoginIdentifier,
+} from "@/lib/auth-identifier";
 
 interface LoginFormProps {
   isSupabaseConfigured: boolean;
@@ -29,9 +35,12 @@ export function LoginForm({
   initialCallbackError = false,
 }: LoginFormProps) {
   const router = useRouter();
-  const [view, setView] = useState<"login" | "forgot">("login");
-  const [email, setEmail] = useState("");
+  const [view, setView] = useState<"login" | "forgot" | "register">("login");
+  const [fullName, setFullName] = useState("");
+  const [identifier, setIdentifier] = useState("");
+  const [resetEmail, setResetEmail] = useState("");
   const [password, setPassword] = useState("");
+  const [confirmPassword, setConfirmPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
   const [loading, setLoading] = useState(false);
   const [infoMessage, setInfoMessage] = useState<string | null>(null);
@@ -59,17 +68,23 @@ export function LoginForm({
       return;
     }
 
+    const resolved = resolveLoginIdentifier(identifier);
+    if (!resolved.ok) {
+      setError(resolved.error);
+      return;
+    }
+
     setLoading(true);
     try {
       const supabase = createClient();
       const { data, error: signInError } =
         await supabase.auth.signInWithPassword({
-          email: email.trim(),
+          email: resolved.authEmail,
           password,
         });
 
       if (signInError || !data.user) {
-        setError("อีเมลหรือรหัสผ่านไม่ถูกต้อง กรุณาตรวจสอบอีกครั้ง");
+        setError("ไอดี (ID) หรือรหัสผ่านไม่ถูกต้อง กรุณาตรวจสอบอีกครั้ง");
         return;
       }
 
@@ -83,7 +98,9 @@ export function LoginForm({
       if (adminError || !adminRecord || !adminRecord.is_active) {
         await supabase.auth.signOut();
         setError(
-          "บัญชีนี้ยังไม่ได้รับสิทธิ์เข้าใช้งานระบบ อู่ ป.เซอร์วิส กรุณาติดต่อเจ้าของอู่เพื่อเพิ่มสิทธิ์ในตาราง admin_users"
+          adminRecord && !adminRecord.is_active
+            ? "บัญชีนี้กำลังรอเจ้าของอู่อนุมัติสิทธิ์ หรือถูกระงับการใช้งาน กรุณาติดต่อเจ้าของอู่"
+            : "บัญชีนี้ยังไม่ได้รับสิทธิ์เข้าใช้งานระบบ อู่ ป.เซอร์วิส กรุณาติดต่อเจ้าของอู่"
         );
         return;
       }
@@ -106,8 +123,8 @@ export function LoginForm({
       setError("ยังไม่ได้ตั้งค่าการเชื่อมต่อ Supabase ในระบบ");
       return;
     }
-    if (!email.trim()) {
-      setError("กรุณากรอกอีเมลที่ใช้ลงทะเบียน");
+    if (!resetEmail.trim() || !resetEmail.includes("@")) {
+      setError("กรุณากรอกอีเมลที่ใช้ลงทะเบียน (สำหรับบัญชีที่ใช้อีเมล)");
       return;
     }
 
@@ -116,7 +133,7 @@ export function LoginForm({
       const supabase = createClient();
       const redirectTo = `${window.location.origin}/auth/callback?next=/reset-password`;
       const { error: resetError } = await supabase.auth.resetPasswordForEmail(
-        email.trim(),
+        resetEmail.trim(),
         { redirectTo }
       );
       if (resetError) {
@@ -125,6 +142,68 @@ export function LoginForm({
       }
       setInfoMessage(
         "ส่งลิงก์ตั้งรหัสผ่านใหม่ไปยังอีเมลของคุณแล้ว กรุณาตรวจสอบกล่องข้อความ (รวมถึงโฟลเดอร์ Spam)"
+      );
+    } catch {
+      setError("เกิดข้อผิดพลาดในการเชื่อมต่อ กรุณาลองใหม่อีกครั้ง");
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  async function handleRegisterSubmit(e: FormEvent<HTMLFormElement>) {
+    e.preventDefault();
+    setError(null);
+    setInfoMessage(null);
+
+    if (!isSupabaseConfigured) {
+      setError("ยังไม่ได้ตั้งค่าการเชื่อมต่อ Supabase ในระบบ");
+      return;
+    }
+    if (!fullName.trim()) {
+      setError("กรุณากรอกชื่อเล่นหรือชื่อ-นามสกุลของคุณ");
+      return;
+    }
+    const resolved = resolveLoginIdentifier(identifier);
+    if (!resolved.ok) {
+      setError(resolved.error);
+      return;
+    }
+    if (password.length < MIN_PASSWORD_LENGTH) {
+      setError(`รหัสผ่านต้องมีอย่างน้อย ${MIN_PASSWORD_LENGTH} ตัวอักษร`);
+      return;
+    }
+    if (password !== confirmPassword) {
+      setError("รหัสผ่านและการยืนยันรหัสผ่านไม่ตรงกัน");
+      return;
+    }
+
+    setLoading(true);
+    try {
+      const res = await fetch("/api/auth/register", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          full_name: fullName.trim(),
+          identifier: identifier.trim(),
+          password,
+        }),
+      });
+      const data = (await res.json()) as {
+        ok?: boolean;
+        error?: string;
+        message?: string;
+      };
+      if (!res.ok || !data.ok) {
+        setError(data.error ?? "สมัครสมาชิกไม่สำเร็จ กรุณาลองใหม่");
+        return;
+      }
+      setFullName("");
+      setPassword("");
+      setConfirmPassword("");
+      setView("login");
+      setInfoMessage(
+        data.message ??
+          "ส่งคำขอสมัครสมาชิกเรียบร้อยแล้ว กรุณารอเจ้าของอู่อนุมัติก่อนเข้าสู่ระบบ"
       );
     } catch {
       setError("เกิดข้อผิดพลาดในการเชื่อมต่อ กรุณาลองใหม่อีกครั้ง");
@@ -200,12 +279,18 @@ export function LoginForm({
           <div className="rounded-3xl bg-white p-6 sm:p-8 shadow-xl shadow-slate-200/70 ring-1 ring-slate-200/80">
             <div className="mb-6">
               <h2 className="text-2xl font-bold text-slate-900">
-                {view === "login" ? "เข้าสู่ระบบผู้ใช้งาน" : "รีเซ็ตรหัสผ่าน"}
+                {view === "login"
+                  ? "เข้าสู่ระบบผู้ใช้งาน"
+                  : view === "register"
+                    ? "สมัครบัญชีพนักงานใหม่"
+                    : "ลืมรหัสผ่าน"}
               </h2>
               <p className="mt-1 text-sm text-slate-500">
                 {view === "login"
-                  ? "ลงชื่อเข้าใช้ด้วยบัญชีของ อู่ ป.เซอร์วิส"
-                  : "กรอกอีเมลที่ลงทะเบียนไว้เพื่อรับลิงก์ตั้งรหัสผ่านใหม่"}
+                  ? "กรอกไอดี (ID) และรหัสผ่านของ อู่ ป.เซอร์วิส"
+                  : view === "register"
+                    ? "ตั้งไอดีและรหัสผ่านง่ายๆ แล้วรอเจ้าของอู่กดอนุมัติ"
+                    : "หากใช้ไอดี (ID) แจ้งเจ้าของอู่เปลี่ยนรหัสให้ได้ทันที"}
               </p>
             </div>
 
@@ -259,21 +344,24 @@ export function LoginForm({
               <form onSubmit={handleLoginSubmit} className="space-y-4">
                 <div>
                   <label
-                    htmlFor="email"
+                    htmlFor="login-identifier"
                     className="block text-sm font-medium text-slate-700 mb-1.5"
                   >
-                    อีเมลผู้ใช้งาน
+                    ไอดีเข้าใช้งาน (ID) หรือ อีเมล
                   </label>
                   <div className="relative">
-                    <Mail className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+                    <User className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
                     <input
-                      id="email"
-                      type="email"
+                      id="login-identifier"
+                      type="text"
                       required
-                      autoComplete="email"
-                      value={email}
-                      onChange={(e) => setEmail(e.target.value)}
-                      placeholder="owner@pservice-garage.com"
+                      autoComplete="username"
+                      autoCapitalize="none"
+                      autoCorrect="off"
+                      spellCheck={false}
+                      value={identifier}
+                      onChange={(e) => setIdentifier(e.target.value)}
+                      placeholder="เช่น ton, 01 หรืออีเมล"
                       disabled={!isSupabaseConfigured || loading}
                       className="w-full rounded-xl border border-slate-300 bg-white py-3 pl-10 pr-4 text-sm text-slate-900 placeholder:text-slate-400 focus:border-orange-500 focus:outline-none focus:ring-4 focus:ring-orange-500/15 disabled:bg-slate-100 disabled:text-slate-400 transition"
                     />
@@ -338,15 +426,172 @@ export function LoginForm({
                   {loading ? "กำลังตรวจสอบสิทธิ์..." : "เข้าสู่ระบบ"}
                   <ArrowRight className="h-4 w-4" />
                 </button>
+
+                {isSupabaseConfigured ? (
+                  <div className="pt-3 border-t border-slate-100 text-center">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setView("register");
+                        setError(null);
+                        setInfoMessage(null);
+                      }}
+                      className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-600 hover:text-orange-600 cursor-pointer"
+                    >
+                      <UserPlus className="h-3.5 w-3.5" />
+                      ยังไม่มีบัญชี? สมัครบัญชีพนักงานใหม่ (รออนุมัติ)
+                    </button>
+                  </div>
+                ) : null}
+              </form>
+            ) : view === "register" ? (
+              <form onSubmit={handleRegisterSubmit} className="space-y-4">
+                <div>
+                  <label
+                    htmlFor="reg-name"
+                    className="block text-sm font-medium text-slate-700 mb-1.5"
+                  >
+                    ชื่อ-นามสกุล (หรือชื่อเล่นช่าง)
+                  </label>
+                  <div className="relative">
+                    <User className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+                    <input
+                      id="reg-name"
+                      type="text"
+                      required
+                      value={fullName}
+                      onChange={(e) => setFullName(e.target.value)}
+                      placeholder="เช่น ช่างต้น"
+                      disabled={loading}
+                      className="w-full rounded-xl border border-slate-300 bg-white py-3 pl-10 pr-4 text-sm text-slate-900 placeholder:text-slate-400 focus:border-orange-500 focus:outline-none focus:ring-4 focus:ring-orange-500/15"
+                    />
+                  </div>
+                </div>
+
+                <div>
+                  <label
+                    htmlFor="reg-identifier"
+                    className="block text-sm font-medium text-slate-700 mb-1.5"
+                  >
+                    ตั้งไอดีเข้าใช้งาน (ID)
+                  </label>
+                  <div className="relative">
+                    <User className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+                    <input
+                      id="reg-identifier"
+                      type="text"
+                      required
+                      autoComplete="username"
+                      autoCapitalize="none"
+                      autoCorrect="off"
+                      spellCheck={false}
+                      value={identifier}
+                      onChange={(e) => setIdentifier(e.target.value)}
+                      placeholder="เช่น ton หรือ 01 (ภาษาอังกฤษ/ตัวเลข ไม่มีเว้นวรรค)"
+                      disabled={loading}
+                      className="w-full rounded-xl border border-slate-300 bg-white py-3 pl-10 pr-4 text-sm text-slate-900 placeholder:text-slate-400 focus:border-orange-500 focus:outline-none focus:ring-4 focus:ring-orange-500/15"
+                    />
+                  </div>
+                </div>
+
+                <div>
+                  <label
+                    htmlFor="reg-password"
+                    className="block text-sm font-medium text-slate-700 mb-1.5"
+                  >
+                    ตั้งรหัสผ่าน (อย่างน้อย {MIN_PASSWORD_LENGTH} ตัว)
+                  </label>
+                  <div className="relative">
+                    <Lock className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+                    <input
+                      id="reg-password"
+                      type={showPassword ? "text" : "password"}
+                      required
+                      minLength={MIN_PASSWORD_LENGTH}
+                      autoComplete="new-password"
+                      value={password}
+                      onChange={(e) => setPassword(e.target.value)}
+                      placeholder="เช่น 123456 หรือตัวเลขที่จำง่าย"
+                      disabled={loading}
+                      className="w-full rounded-xl border border-slate-300 bg-white py-3 pl-10 pr-11 text-sm text-slate-900 placeholder:text-slate-400 focus:border-orange-500 focus:outline-none focus:ring-4 focus:ring-orange-500/15"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setShowPassword((prev) => !prev)}
+                      aria-label={showPassword ? "ซ่อนรหัสผ่าน" : "แสดงรหัสผ่าน"}
+                      className="absolute right-3 top-1/2 -translate-y-1/2 rounded-lg p-1 text-slate-400 hover:text-slate-600 cursor-pointer"
+                    >
+                      {showPassword ? (
+                        <EyeOff className="h-4 w-4" />
+                      ) : (
+                        <Eye className="h-4 w-4" />
+                      )}
+                    </button>
+                  </div>
+                </div>
+
+                <div>
+                  <label
+                    htmlFor="reg-confirm-password"
+                    className="block text-sm font-medium text-slate-700 mb-1.5"
+                  >
+                    ยืนยันรหัสผ่าน
+                  </label>
+                  <div className="relative">
+                    <Lock className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+                    <input
+                      id="reg-confirm-password"
+                      type={showPassword ? "text" : "password"}
+                      required
+                      minLength={MIN_PASSWORD_LENGTH}
+                      autoComplete="new-password"
+                      value={confirmPassword}
+                      onChange={(e) => setConfirmPassword(e.target.value)}
+                      placeholder="กรอกรหัสผ่านอีกครั้ง"
+                      disabled={loading}
+                      className="w-full rounded-xl border border-slate-300 bg-white py-3 pl-10 pr-4 text-sm text-slate-900 placeholder:text-slate-400 focus:border-orange-500 focus:outline-none focus:ring-4 focus:ring-orange-500/15"
+                    />
+                  </div>
+                </div>
+
+                <button
+                  type="submit"
+                  disabled={loading}
+                  className="flex w-full items-center justify-center gap-2 rounded-xl bg-slate-900 px-4 py-3 text-sm font-semibold text-white hover:bg-slate-800 disabled:opacity-50 cursor-pointer"
+                >
+                  <UserPlus className="h-4 w-4" />
+                  {loading ? "กำลังส่งคำขอสมัคร..." : "ส่งคำขอสมัครสมาชิก"}
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    setView("login");
+                    setError(null);
+                    setInfoMessage(null);
+                  }}
+                  className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-500 hover:text-slate-900 cursor-pointer"
+                >
+                  <ArrowLeft className="h-3.5 w-3.5" />
+                  กลับไปหน้าเข้าสู่ระบบ
+                </button>
               </form>
             ) : (
               <form onSubmit={handleForgotSubmit} className="space-y-4">
+                <div className="rounded-xl border border-amber-200 bg-amber-50 p-3.5 text-xs text-amber-900 leading-relaxed">
+                  <p className="font-bold">สำหรับช่าง / พนักงานที่ใช้ไอดี (ID):</p>
+                  <p className="mt-0.5">
+                    หากลืมรหัสผ่าน ให้แจ้งเจ้าของอู่ตั้งรหัสผ่านใหม่ให้ได้ทันทีในหน้า{" "}
+                    <strong>ตั้งค่าระบบ / ผู้ใช้</strong> (ไม่ต้องใช้อีเมล)
+                  </p>
+                </div>
+
                 <div>
                   <label
                     htmlFor="reset-email"
                     className="block text-sm font-medium text-slate-700 mb-1.5"
                   >
-                    อีเมลผู้ใช้งาน
+                    อีเมลผู้ใช้งาน (เฉพาะบัญชีที่ใช้อีเมล)
                   </label>
                   <div className="relative">
                     <Mail className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
@@ -354,8 +599,8 @@ export function LoginForm({
                       id="reset-email"
                       type="email"
                       required
-                      value={email}
-                      onChange={(e) => setEmail(e.target.value)}
+                      value={resetEmail}
+                      onChange={(e) => setResetEmail(e.target.value)}
                       placeholder="owner@pservice-garage.com"
                       disabled={loading}
                       className="w-full rounded-xl border border-slate-300 bg-white py-3 pl-10 pr-4 text-sm text-slate-900 placeholder:text-slate-400 focus:border-orange-500 focus:outline-none focus:ring-4 focus:ring-orange-500/15"
